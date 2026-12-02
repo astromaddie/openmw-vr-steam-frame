@@ -17,8 +17,9 @@ Multiplayer and modpack certification are outside the initial release.
 
 ## Install a package
 
-Unpack the checksummed release archive into a persistent directory on your Frame,
-then run its `setup.sh` while Steam is running:
+There's no prebuilt download on GitHub yet, so build the package first (see the
+build section below). Then unpack the checksummed archive into a persistent
+directory on your Frame and run its `setup.sh` while Steam is running:
 
 ```sh
 ./setup.sh
