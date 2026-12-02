@@ -52,6 +52,12 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(settings.read_text(), 'custom settings\n')
         self.assertFalse((self.home / '.config/openmw').exists())
 
+    def test_profile_keeps_a_second_install_apart(self):
+        setup.install(self.build, self.data, self.home, False, None, 'openmw-release-test')
+        self.assertTrue((self.home / 'config/openmw-release-test/openmw.cfg').is_file())
+        self.assertTrue((self.home / 'data/openmw-release-test/OpenMW Frame').is_file())
+        self.assertFalse((self.home / 'config/openmw-frame').exists())
+
     def test_launcher_exact_arguments_with_spaces(self):
         binary = self.build / 'openmw_vr'
         binary.write_text('#!/usr/bin/env python3\nimport json,sys,os\nprint(json.dumps(dict(argv=sys.argv[1:], crash_catcher=os.getenv("OPENMW_DISABLE_CRASH_CATCHER"))))\n')

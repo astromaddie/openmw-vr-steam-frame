@@ -125,11 +125,11 @@ def import_saves(source, destination):
             shutil.copy2(item, target)
 
 
-def install(build, data, home, add_to_steam=True, saves=None):
+def install(build, data, home, add_to_steam=True, saves=None, profile='openmw-frame'):
     config_base = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
     data_base = Path(os.environ.get('XDG_DATA_HOME', home / '.local/share'))
-    config = config_base / 'openmw-frame'
-    userdata = data_base / 'openmw-frame'
+    config = config_base / profile
+    userdata = data_base / profile
     config.mkdir(parents=True, exist_ok=True)
     userdata.mkdir(parents=True, exist_ok=True)
     cfg = config / 'openmw.cfg'
@@ -183,6 +183,7 @@ def main():
     parser.add_argument('--morrowind-dir', default=os.environ.get('MORROWIND_DIR'))
     parser.add_argument('--no-steam', action='store_true', default=os.environ.get('ADD_TO_STEAM') == '0')
     parser.add_argument('--import-saves', type=Path)
+    parser.add_argument('--profile', default='openmw-frame', help='folder name for settings and saves under the XDG config and data directories')
     args = parser.parse_args()
     here = Path(__file__).resolve().parent
     build = (args.build_dir or (here if (here / 'openmw_vr').exists() else Path.home() / 'openmw-vr/build')).resolve()
@@ -190,8 +191,14 @@ def main():
         check_host()
         verify_package(build)
         check_binary(build)
-        data = find_data(Path.home(), args.morrowind_dir)
-        install(build, data, Path.home(), not args.no_steam, args.import_saves)
+        if '/' in args.profile or args.profile.startswith('.'):
+            raise ValueError('--profile must be a plain folder name')
+        try:
+            data = find_data(Path.home(), args.morrowind_dir)
+        except ValueError as error:
+            print('OpenMW Frame setup:', error, file=sys.stderr)
+            return 3
+        install(build, data, Path.home(), not args.no_steam, args.import_saves, args.profile)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print('OpenMW Frame setup:', error, file=sys.stderr)
         return 1
