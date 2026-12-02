@@ -15,11 +15,26 @@ You need your own Morrowind game data. No Bethesda assets are included. Vanilla
 Morrowind is the initial target; Tribunal and Bloodmoon are enabled when installed.
 Multiplayer and modpack certification are outside the initial release.
 
-## Install a package
+## Install
 
-There's no prebuilt download on GitHub yet, so build the package first (see the
-build section below). Then unpack the checksummed archive into a persistent
-directory on your Frame and run its `setup.sh` while Steam is running:
+Download the install ZIP from the [latest release](https://github.com/astromaddie/openmw-vr-steam-frame/releases).
+You need your own copy of Morrowind. Unzip it and run this on the Frame, in a
+terminal or over SSH:
+
+```sh
+./install-openmw.sh
+```
+
+From a computer that can SSH to the Frame, use
+`./install-openmw.sh --frame steamos@frame.local` instead. If Morrowind is
+installed through Steam it finds it by itself. Otherwise add
+`--morrowind-dir "/path/to/Morrowind"` (the folder with Morrowind.esm). It adds
+**OpenMW Frame** to your library, so launch that entry from the headset, not
+from a terminal. Steam restarts once while it does that. The release notes have
+the rest.
+
+If you build the package yourself (see the build section below), you unpack it
+on the Frame and run its `setup.sh` while Steam is running instead:
 
 ```sh
 ./setup.sh
@@ -28,8 +43,8 @@ directory on your Frame and run its `setup.sh` while Steam is running:
 ```
 
 Setup finds Steam app 22320 across Steam libraries and adds **OpenMW Frame** to
-Steam. Launch that entry from the headset. Setup checks package integrity, ARM64
-architecture and runtime libraries before creating the player profile.
+Steam. Setup checks package integrity, ARM64 architecture and runtime libraries
+before creating the player profile.
 
 From a Mac or Linux computer with SSH access and rsync, you can also copy an
 unpacked release and install it with:
