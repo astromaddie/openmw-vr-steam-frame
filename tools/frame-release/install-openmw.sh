@@ -169,7 +169,7 @@ fi
 
 # ---- the library entry -------------------------------------------------------------
 say "Adding $title to the Steam library (Steam restarts for a moment) ..."
-python3 "$install_dir/steam/steam_shortcut.py" add "$title" "$launcher" "$install_dir" --refresh 72 --eye 1728
+python3 "$install_dir/steam/steam_shortcut.py" add "$title" "$launcher" "$install_dir" --refresh 72 --eye 2160
 
 cat <<EOF
 
