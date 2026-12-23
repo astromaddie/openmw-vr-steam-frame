@@ -1,0 +1,21 @@
+Draw the VR menus' textures without multisampling.
+
+This is patch 13 (vr-menu-textures-without-multisampling) from Stephen Moskal's openmw-vr-steam-frame,
+unchanged. Each menu layer, the HUD included, asked for 1 sample. OpenSceneGraph takes anything but 0
+as multisampled and adds a resolve, and Zink rounds 1 up to 2. It now asks for 0.
+
+diff --git a/apps/openmw/mwvr/vrgui.cpp b/apps/openmw/mwvr/vrgui.cpp
+index d299e81..1b9b547 100644
+--- a/apps/openmw/mwvr/vrgui.cpp
++++ b/apps/openmw/mwvr/vrgui.cpp
+@@ -154,7 +154,9 @@ namespace MWVR
+     {
+     public:
+         GUIRTT(int width, int height, osg::Vec4 clearColor, osg::ref_ptr<osg::Node> scene)
+-            : RTTNode(width, height, 1, true, 0, StereoAwareness::Unaware, false)
++            // 0 samples: no multisampling. With 1, OSG builds a multisampled framebuffer with a resolve,
++            // and the driver rounds the one sample up to two.
++            : RTTNode(width, height, 0, true, 0, StereoAwareness::Unaware, false)
+             , mScene(scene)
+             , mClearColor(clearColor)
+         {
