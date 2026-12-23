@@ -323,10 +323,12 @@ class OpenMWEnginePatchTests(unittest.TestCase):
         self.assertIn("diagnosticFrameNumber", header)
 
         viewer = (SOURCE / "components/vr/viewer.cpp").read_text()
-        xr_blit = source_body(viewer, "void Viewer::blitXrFramebuffer(")
-        self.assertLess(xr_blit.index("glBlitFramebuffer"), xr_blit.index("captureDiagnosticEye"))
-        self.assertIn("mDrawFrame.diagnosticFrameNumber >= mDiagnosticCaptureFrame", xr_blit)
-        self.assertIn("!mDiagnosticEyeCaptureAttempted[i]", xr_blit)
+        # The capture reads the runtime's image, after the copy when there is one and before the release.
+        eye_blit = source_body(viewer, "void Viewer::blit(")
+        self.assertLess(eye_blit.index("blitXrFramebuffer"), eye_blit.index("captureDiagnosticEye(state, getXrFramebuffer"))
+        self.assertLess(eye_blit.index("captureDiagnosticEye"), eye_blit.index("mColorSwapchain[i]->endFrame"))
+        self.assertIn("mDrawFrame.diagnosticFrameNumber >= mDiagnosticCaptureFrame", eye_blit)
+        self.assertIn("!mDiagnosticEyeCaptureAttempted[i]", eye_blit)
         capture = source_body(viewer, "void Viewer::captureDiagnosticEye(")
         self.assertIn("READ_FRAMEBUFFER", capture)
         self.assertIn('".png"', capture)
