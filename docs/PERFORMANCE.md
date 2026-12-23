@@ -1,7 +1,8 @@
 # Performance
 
 OpenMW-VR now holds 72 fps at 2160 x 2160 per eye in the places I measured on the Frame, including the trees
-near Pelagiad, where it used to run at 36. Most of the fixes are Stephen Moskal's.
+near Pelagiad, where it used to run at 36. It still drops frames if you sprint through the hills before
+Pelagiad. Most of the fixes are Stephen Moskal's.
 
 ## Measurements, 2026-12-23
 
@@ -61,6 +62,38 @@ them with the postpass off, differ by as much. I couldn't see anything missing o
 
 These are standing-still numbers in the Performance profile.
 
+## Longer runs and a walk, 2026-12-24
+
+Same setup and the same two builds. Three minutes at the trees at 2160 stayed at 72 fps from start to end, with
+0.5% reprojected.
+
+| Place | Build | New frames a second | Reprojected | GPU time, median | GPU time, 95th percentile |
+|---|---|---|---|---|---|
+| Pelagiad village | before, 1728 | 72 | 1.4% | | |
+| | now, 2160 | 72 | 0% | | |
+| Seyda Neen | before, 1728 | 72 | 37.5% | 8.4 ms | 10.5 ms |
+| | now, 1728 | 72 | 0% | 5.1 ms | 6.0 ms |
+| | now, 2160 | 72 | 0.4% | 8.0 ms | 9.0 ms |
+| Balmora Mages Guild | now, 1728 | 72 | 0% | 2.3 ms | 3.0 ms |
+| | now, 2160 | 72 | 0% | 3.4 ms | 4.2 ms |
+
+The Seyda Neen and guild runs had Mesa's GPU trace on, which slows the old build down more. That's probably why
+it reprojects so much here and only 3.5% in the first table. The old build's trace in the guild counted
+two frames for each one shown, so I left it out.
+
+The walk is a script that runs from Seyda Neen past Pelagiad for three minutes with Speed at 100, using the
+game's own movement, so new cells load on the way.
+
+| Build | New frames a second | Reprojected |
+|---|---|---|
+| before, 1728 | 50 | 38.2% |
+| now, 2160 | 70 | 8.5% |
+
+The new build runs at 66 to 72 fps through the hills between Seyda Neen and Pelagiad, and holds 72 after that.
+New cells don't hitch much: where the script ran into one with no jump or screenshot close by, the longest gap
+between two frames was 39 ms. The script jumps ahead when it gets stuck on something,
+9 times in the new run and 13 in the old one, so the two didn't follow exactly the same path.
+
 ## Older measurements, October 2026
 
 These are from before all of the above, on SteamOS 0.4, and come from Stephen Moskal's original port.
@@ -119,8 +152,9 @@ eye, 16x anisotropic filtering, linear mipmaps and no transparent postpass. Open
 launcher passes `--replace config`; `openmw.log` lists it under "Loading settings file". Your own `settings.cfg`
 is read after it and wins.
 
-- The installer asks SteamVR for 2160 too. Because the engine's size is fixed, SteamVR's
-  resolution slider doesn't change it. Set the four `eye resolution` lines under `[VR]` to `auto` to get that back.
+- The installer asks SteamVR for 2160 too, unless SteamVR already has a size for the game. The first release
+  set 1728 there, and that stays. Because the engine's size is fixed, SteamVR's resolution slider doesn't change
+  it. Set the four `eye resolution` lines under `[VR]` to `auto` to get that back.
 - Turn `transparent postpass` back on if you use a post-processing shader that needs the depth of
   transparent objects.
 

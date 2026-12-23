@@ -299,3 +299,6 @@ in [PERFORMANCE.md](PERFORMANCE.md).
   doesn't have the `lupa` module; none of the new patches touch Lua.
 - A build from an empty directory packages, its checksums pass on the Frame, and its engine is
   byte for byte the one that was measured (SHA256 `da677db7e88735a31f52d508f3379e541b4824959118f08e54d7bbf66ad8cd8e`).
+- `tests/test_steam_shortcut.py` runs the release installer in a throwaway home with Steam stubbed out. It
+  covers entries made by `setup.sh` and by the first release, a fresh install and a second run, artwork and
+  launch options, another program with the same name, two accounts and uninstalling.

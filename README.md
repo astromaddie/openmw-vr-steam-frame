@@ -7,8 +7,9 @@ The engine runs on the headset as ARM64 Linux software through SteamVR OpenXR.
 
 This fork develops Frame controls, clean XR shutdown, persistent player profiles,
 native tabbed VR settings, world-size and seated-height adjustment, and reproducible
-packages. It draws 2160² per eye and held 72 fps in the three places I measured,
-including the trees near Pelagiad. The numbers are in [performance](docs/PERFORMANCE.md)
+packages. It draws 2160² per eye and held 72 fps standing in the four places I
+measured, including the trees near Pelagiad. Sprinting through the hills before
+Pelagiad still drops frames. The numbers are in [performance](docs/PERFORMANCE.md)
 and the test record is in [validation](docs/VALIDATION.md).
 
 Most of the speed comes from Stephen Moskal’s work on his port: the trace-marker
@@ -33,8 +34,11 @@ From a computer that can SSH to the Frame, use
 installed through Steam it finds it by itself. Otherwise add
 `--morrowind-dir "/path/to/Morrowind"` (the folder with Morrowind.esm). It adds
 **OpenMW Frame** to your library, so launch that entry from the headset, not
-from a terminal. Steam restarts once while it does that. The release notes have
-the rest.
+from a terminal. Steam restarts once while it does that.
+
+To upgrade, run the new version's `install-openmw.sh` the same way. Your settings and
+saves stay, and so does the entry in your library with its playtime, artwork and launch
+options. The release notes have the rest.
 
 If you build the package yourself (see the build section below), you unpack it
 on the Frame and run its `setup.sh` while Steam is running instead:

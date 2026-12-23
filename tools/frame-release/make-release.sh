@@ -3,12 +3,13 @@
 #
 #   tools/frame-release/make-release.sh PACKAGE.tar.xz OUT_DIR [VERSION]
 #
-# Writes OUT_DIR/OpenMWFrame-v<VERSION>-SteamFrame-install.zip and OUT_DIR/SHA256SUMS.
+# Writes OUT_DIR/OpenMWFrame-v<VERSION>-SteamFrame-install.zip, OUT_DIR/OpenMWFrame-v<VERSION>-source.tar.xz
+# (the engine source archive that package.sh left beside the package) and OUT_DIR/SHA256SUMS.
 # The repo's current scripts/setup.sh and scripts/frame_setup.py replace the package's copies
 # (they're Python and shell only) and the package's own SHA256SUMS is rewritten to match.
 # Refuses anything that looks like Morrowind game data or a save.
 set -euo pipefail
-src="${1:?package .tar.xz}"; out="${2:?output dir}"; ver="${3:-0.1.0}"
+src="${1:?package .tar.xz}"; out="${2:?output dir}"; ver="${3:-0.2.0}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -41,8 +42,9 @@ You need your own copy of Morrowind. Install it from Steam (app 22320) and it's 
 itself, or pass --morrowind-dir /path/to/Morrowind. Tribunal and Bloodmoon are used when
 they're there. No game data is in this download.
 
-./install-openmw.sh --help lists the options. Run it again to upgrade; settings and saves
-stay. ./install-openmw.sh --uninstall removes the library entry and the program folder.
+./install-openmw.sh --help lists the options. Run it again to upgrade: your settings,
+saves and library entry stay. ./install-openmw.sh --uninstall removes the library entry and
+the program folder.
 
 The engine is OpenMW-VR with patches, GPL-3.0. The matching source is the separate
 source archive on the release page and the patches/ folder in app/.
@@ -57,4 +59,5 @@ fi
 zip="$out/OpenMWFrame-v$ver-SteamFrame-install.zip"
 rm -f "$zip"
 (cd "$work" && zip -qr -X "$zip" "$top")
-echo "$zip"
+install -m 644 "${src%.tar.xz}-source.tar.xz" "$out/OpenMWFrame-v$ver-source.tar.xz"
+(cd "$out" && sha256sum "OpenMWFrame-v$ver-SteamFrame-install.zip" "OpenMWFrame-v$ver-source.tar.xz" > SHA256SUMS && cat SHA256SUMS)
