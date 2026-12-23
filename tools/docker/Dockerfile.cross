@@ -1,0 +1,28 @@
+# Cross-compiler for the same ARM64 Ubuntu packages as Dockerfile, for x86_64 hosts. scripts/build.sh
+# runs in it unchanged: CMake reads the toolchain file from the environment, and Boost's b2 reads
+# user-config.jam. Package the result in the ARM64 image (docs/BUILDING.md).
+FROM ubuntu:24.04@sha256:24737cef17f4e22b1977df7d9a05e77c4e28b7da5b8911f8d8ccda136bf3573c
+ENV DEBIAN_FRONTEND=noninteractive
+RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources \
+    && printf 'Types: deb\nArchitectures: arm64\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+        > /etc/apt/sources.list.d/arm64.sources \
+    && dpkg --add-architecture arm64 && apt-get update && apt-get install -y --no-install-recommends \
+    build-essential crossbuild-essential-arm64 cmake ninja-build git curl ca-certificates pkg-config python3 xz-utils \
+    libavcodec-dev:arm64 libavformat-dev:arm64 libavutil-dev:arm64 libswresample-dev:arm64 libswscale-dev:arm64 \
+    libopenal-dev:arm64 libluajit-5.1-dev:arm64 libicu-dev:arm64 libsqlite3-dev:arm64 liblz4-dev:arm64 \
+    libsdl2-dev:arm64 zlib1g-dev:arm64 libfreetype6-dev:arm64 libpng-dev:arm64 libjpeg-dev:arm64 libtiff-dev:arm64 \
+    libx11-dev:arm64 libxrandr-dev:arm64 libxcursor-dev:arm64 libxinerama-dev:arm64 libxi-dev:arm64 \
+    libxxf86vm-dev:arm64 libxkbcommon-dev:arm64 libxcb-glx0-dev:arm64 libudev-dev:arm64 libdbus-1-dev:arm64 \
+    libgl-dev:arm64 libopengl-dev:arm64 libegl-dev:arm64 libgles-dev:arm64 libvulkan-dev:arm64 libssl-dev:arm64 \
+    libfontconfig1-dev:arm64 \
+    && rm -rf /var/lib/apt/lists/*
+# The emulator line lets CMake's run checks run: ARM64 binaries start through the host's binfmt handler.
+RUN printf '%s\n' \
+        'set(CMAKE_SYSTEM_NAME Linux)' 'set(CMAKE_SYSTEM_PROCESSOR aarch64)' \
+        'set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)' 'set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)' \
+        'set(CMAKE_LIBRARY_ARCHITECTURE aarch64-linux-gnu)' \
+        'set(CMAKE_CROSSCOMPILING_EMULATOR /usr/bin/env)' > /opt/aarch64.cmake \
+    && printf 'using gcc : : aarch64-linux-gnu-g++ ;\n' > /opt/user-config.jam
+ENV FRAME_CC=aarch64-linux-gnu-gcc CMAKE_TOOLCHAIN_FILE=/opt/aarch64.cmake BOOST_BUILD_USER_CONFIG=/opt/user-config.jam \
+    PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+WORKDIR /repo

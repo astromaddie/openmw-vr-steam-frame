@@ -78,6 +78,21 @@ reads `~/.config/openxr/1/active_runtime.json`, which on the Frame points at Ste
 | `BUILD_LAUNCHER/OPENCS/WIZARD=OFF` | Qt tools aren't needed and would pull in more of Qt |
 | Other `BUILD_*` tools `OFF` | Not needed to play; saves build time |
 
+### Cross-compiling on an x86-64 PC
+
+[`tools/docker/Dockerfile.cross`](../tools/docker/Dockerfile.cross) has an ARM64 cross-compiler and the same
+Ubuntu ARM64 libraries as the usual build image, so the compiler runs at full speed instead of under
+emulation. `scripts/build.sh` runs in it unchanged:
+
+```sh
+docker build -t openmw-frame-cross -f tools/docker/Dockerfile.cross tools/docker
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work -v "$PWD:/repo:ro" -v "$PWD/.build:/work" \
+    -e ROOT=/work -e JOBS=8 openmw-frame-cross bash /repo/scripts/build.sh
+```
+
+The host needs ARM64 emulation registered (Docker Desktop does that), because CMake runs a few small test
+programs. Package the result in the ARM64 image as before: `package.sh` looks up the ARM64 libraries it bundles.
+
 ## Patches
 
 | Patch | Why the Frame needs it |
