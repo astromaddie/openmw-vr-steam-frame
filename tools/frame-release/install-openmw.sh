@@ -10,7 +10,8 @@
 #
 # Options (they go after --frame <host> too):
 #   --dir <folder>             where the program goes (default ~/Games/OpenMWFrame)
-#   --title <name>             the name in the library (default "OpenMW Frame")
+#   --title <name>             the name of a new library entry (default "OpenMW Frame", with
+#                              the profile's name after it when you use --profile)
 #   --profile <name>           folder name for settings and saves, under ~/.config and
 #                              ~/.local/share (default openmw-frame)
 #   --morrowind-dir <folder>   your Morrowind install: the folder with Morrowind.esm, or the one
@@ -20,14 +21,15 @@
 #   --purge                    with --uninstall: also delete the settings and saves
 #
 # No game data is included. You need your own copy of Morrowind (Tribunal and Bloodmoon are
-# used when they're installed). Steam restarts once while the library entry is added, so don't
-# run this while you're playing. Running it again upgrades the program and keeps your settings
-# and saves.
+# used when they're installed). Steam restarts once when a library entry is added, so don't run
+# this while you're playing. Running it again upgrades the program and keeps your settings and
+# saves. An entry that's already in your library stays as it is, with its name, playtime, artwork
+# and launch options, and Steam only restarts if something about it has to change.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 install_dir=""
-title="OpenMW Frame"
+title=""
 profile="openmw-frame"
 morrowind=""
 saves=""
@@ -49,11 +51,15 @@ while [[ $# -gt 0 ]]; do
         --import-saves) saves="${2:-}"; [[ -n "$saves" ]] || die "--import-saves needs a folder"; shift 2 ;;
         --uninstall) uninstall=1; shift ;;
         --purge) purge=1; shift ;;
-        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option $1" ;;
     esac
 done
 [[ "$profile" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--profile must be a plain folder name (letters, digits, . _ -)"
+if [[ -z "$title" ]]; then
+    title="OpenMW Frame"
+    [[ "$profile" == openmw-frame ]] || title="OpenMW Frame ($profile)"
+fi
 
 # ---- from a computer: run it on the Frame ---------------------------------------
 if [[ -n "$frame_target" ]]; then
@@ -91,43 +97,32 @@ data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/$profile"
 launcher="$data_dir/OpenMW Frame"
 
 game_running() { pgrep -f '[r]eaper SteamLaunch' >/dev/null 2>&1; }
-helper="$install_dir/steam/steam_shortcut.py"
-[[ -f "$helper" ]] || helper="$here/steam/steam_shortcut.py"
+helper="$here/steam/steam_shortcut.py"
 
 # ---- uninstall -------------------------------------------------------------------
 if (( uninstall )); then
-    game_running && die "a game is running; quit it first (Steam restarts to drop the entry)"
-    appid="$(python3 "$helper" appid "$title" 2>/dev/null || true)"
-    python3 "$helper" remove "$title"
-    if [[ -n "$appid" ]]; then
-        python3 - "$appid" <<'PY'
-import glob, json, os, sys
-app = sys.argv[1]
-path = os.path.expanduser("~/.config/openvr/config/steamvr.vrsettings")
-try:
-    data = json.load(open(path))
-    if data.pop("steam.app." + app, None) is not None:
-        json.dump(data, open(path, "w"), indent=3)
-except (OSError, ValueError):
-    pass
-for f in glob.glob(os.path.expanduser("~/.config/openvr/config/openxr/steam.app.%s_*_binding.json" % app)):
-    os.remove(f)
-PY
-    fi
+    game_running && die "a game is running; quit it first (Steam restarts once to drop the entry)"
+    python3 "$helper" remove "$launcher"
     rm -f "$launcher" "$config_dir/frame-install.json"
-    rm -rf "$install_dir"
+    # Another profile can start the same program folder.
+    others="$(grep -lsF -e "$install_dir/openmw_vr" -e "$(realpath -m "$install_dir")/openmw_vr" "$(dirname "$data_dir")"/*/"OpenMW Frame" || true)"
+    if [[ -n "$others" ]]; then
+        say "I kept $install_dir, because this still starts it: $others"
+    elif [[ -f "$install_dir/openmw_vr" ]]; then
+        rm -rf "$install_dir"
+    fi
     rmdir "$(dirname "$install_dir")" 2>/dev/null || true
     if (( purge )); then
         rm -rf "$config_dir" "$data_dir"
-        say "$title is gone from the library, and its settings and saves are deleted."
+        say "OpenMW Frame is uninstalled, and its settings and saves are deleted."
     else
-        say "$title is gone from the library. Your settings are in $config_dir and your saves in $data_dir/saves."
+        say "OpenMW Frame is uninstalled. Your settings are in $config_dir and your saves in $data_dir/saves."
     fi
     exit 0
 fi
 
 [[ -x "$here/app/openmw_vr" ]] || die "no app/openmw_vr next to this script"
-game_running && die "a game is running; quit it first (Steam restarts once during the install)"
+game_running && die "a game is running; quit it first (Steam may restart during the install)"
 command -v python3 >/dev/null || die "python3 is needed"
 
 # ---- files -----------------------------------------------------------------------
@@ -168,12 +163,12 @@ fi
 [[ -x "$launcher" ]] || die "the launcher wasn't made at $launcher"
 
 # ---- the library entry -------------------------------------------------------------
-say "Adding $title to the Steam library (Steam restarts for a moment) ..."
+say "Checking the Steam library ..."
 python3 "$install_dir/steam/steam_shortcut.py" add "$title" "$launcher" "$install_dir" --refresh 72 --eye 2160
 
 cat <<EOF
 
-Done. Start $title from your Steam library (not from a terminal, or the controllers
+Done. Start OpenMW Frame from your Steam library (not from a terminal, or the controllers
 won't reach it). It opens in VR.
 
 Settings: $config_dir

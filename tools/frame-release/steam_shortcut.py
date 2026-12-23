@@ -1,36 +1,32 @@
 #!/usr/bin/env python3
-"""Adds, finds and removes an ordinary (non-devkit) Steam shortcut on a Steam Frame.
+"""Adds, updates, finds and removes OpenMW Frame's entry in the Steam library on a Steam Frame.
 
-Runs on the Frame. Steam reads its shortcuts only when it starts and writes them
-back when it stops, so the files are changed with Steam stopped:
+    steam_shortcut.py add TITLE LAUNCHER START_DIR [--vr] [--icon PNG] [--art DIR]
+                          [--refresh HZ] [--eye PIXELS] [--keep-steam]
+    steam_shortcut.py remove LAUNCHER [--keep-steam]
+    steam_shortcut.py appid TITLE LAUNCHER       (prints the app ids in use, one per line)
 
-    steam_shortcut.py add NAME EXE START_DIR [--vr] [--icon PNG] [--art DIR] [--compat TOOL]
-                          [--replace-devkit GAMEID] [--refresh HZ] [--eye PIXELS] [--keep-steam]
-    steam_shortcut.py remove NAME            (an ordinary shortcut of that name)
-    steam_shortcut.py remove-devkit GAMEID   (a devkit title registered as GAMEID)
-    steam_shortcut.py appid NAME             (prints the shortcut's app id, if there)
+add looks for an entry that's already this game: first one that starts LAUNCHER, then one
+called TITLE that starts another OpenMW Frame launcher. If it finds one, the entry keeps its
+app id, name, playtime, launch options, tags, artwork and compatibility tool, and only a
+launcher, start folder, icon or VR flag that's wrong is changed. An entry that has the title
+but starts something else is left alone. remove only takes away entries that start LAUNCHER.
 
-add and the removes stop Steam (systemctl --user stop steam.service), back up and
-rewrite each Steam user's config/shortcuts.vdf (and, for add with --compat, the
-compatibility tool in config/config.vdf, as the devkit tool sets it), then start
-Steam again; --keep-steam leaves Steam as it is (only when it is already stopped).
-The app id is Steam's own for a shortcut: crc32 of the quoted exe and the name,
-with the top bit set. --vr marks it a VR app (so Steam launches it into the
-headset), --icon is its small icon, --art a folder of library artwork (header,
-capsule, hero, logo, icon; .jpg or .png) copied into each user's config/grid under the app
-id. (As VBoy Color's install-to-steam.py does on the same headset, 2026-10.)
---refresh and --eye set SteamVR's own settings for the app (preferredRefreshRate,
-resolutionOverride, keyed by steam.app.<app id>): without them a new entry is
-offered 72 Hz whatever the app asks for (found 2026-10-16). Set live with
-SteamVR's vrcmd, or in its settings file when SteamVR is not running. When the
-entry is there already as it should be, Steam is not stopped at all.
-Backups go beside each file as *.openmw-backup.
+Steam reads its shortcuts when it starts and writes them back when it stops, so it's stopped
+while they change and started again after. If nothing has to change it isn't stopped.
+--keep-steam never stops it, and refuses if something has to change while it's running.
 
-(Copied from FrameZDoom's installer, with the fixes from the God Hand release; on
-the Frame it is run with python3 from the install folder.)
+--art is a folder with header, capsule, hero, logo and icon pictures (.jpg or .png). Only the
+ones an entry doesn't have are copied. --refresh and --eye are SteamVR's own settings for the
+app (preferredRefreshRate, resolutionOverride), and values that are already set stay. Without
+one, a new entry is offered 72 Hz whatever the app asks for (2026-10-16).
+
+Every Steam account on the device is looked at. Before a file is written, the one that was
+there is copied beside it as *.openmw-backup.
 """
 import binascii
 import glob
+import json
 import os
 import re
 import shutil
@@ -40,28 +36,47 @@ import sys
 import time
 
 STEAM = os.path.expanduser("~/.local/share/Steam")
+STEAMVR_SETTINGS = os.path.expanduser("~/.config/openvr/config/steamvr.vrsettings")
+VRCMD = os.environ.get("VRCMD", "/opt/steamvr/bin/linuxarm64/vrcmd")
+LAUNCHER_NAME = "OpenMW Frame"   # the file name scripts/frame_setup.py gives every launcher
+ART = {"header": "%d", "capsule": "%dp", "hero": "%d_hero", "logo": "%d_logo", "icon": "%d_icon"}
 
 
-# ---- binary VDF (shortcuts.vdf) ----------------------------------------------
+# ---- files ---------------------------------------------------------------------
+
+def read_file(path):
+    with open(path, "rb") as source:
+        return source.read()
+
+
+def replace_file(path, data):
+    """Writes data in place of path, with the old file kept as *.openmw-backup."""
+    if os.path.exists(path):
+        shutil.copy2(path, path + ".openmw-backup")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "wb") as out:
+        out.write(data)
+    os.replace(path + ".tmp", path)
+
 
 def vdf_read(data, i=0):
-    out = []  # an ordered list of (key, value): a map's order is kept
+    out = []   # an ordered list of (key, value): a map's order is kept
     while True:
         kind = data[i]
         i += 1
         if kind == 0x08:
             return out, i
         end = data.index(b"\x00", i)
-        key = data[i:end].decode("utf-8", "replace")
+        key = data[i:end].decode("utf-8", "surrogateescape")
         i = end + 1
         if kind == 0x00:
             value, i = vdf_read(data, i)
         elif kind == 0x01:
             end = data.index(b"\x00", i)
-            value = data[i:end].decode("utf-8", "replace")
+            value = data[i:end].decode("utf-8", "surrogateescape")
             i = end + 1
         elif kind == 0x02:
-            value = ("int", struct.unpack("<I", data[i:i + 4])[0])
+            value = struct.unpack("<I", data[i:i + 4])[0]
             i += 4
         else:
             raise ValueError("unknown VDF field type %d at %d" % (kind, i - 1))
@@ -71,282 +86,339 @@ def vdf_read(data, i=0):
 def vdf_write(items):
     out = bytearray()
     for key, value in items:
-        k = key.encode("utf-8") + b"\x00"
+        k = key.encode("utf-8", "surrogateescape") + b"\x00"
         if isinstance(value, list):
             out += b"\x00" + k + vdf_write(value) + b"\x08"
-        elif isinstance(value, tuple) and value[0] == "int":
-            out += b"\x02" + k + struct.pack("<I", value[1] & 0xFFFFFFFF)
+        elif isinstance(value, int):
+            out += b"\x02" + k + struct.pack("<I", value & 0xFFFFFFFF)
         else:
-            out += b"\x01" + k + str(value).encode("utf-8") + b"\x00"
+            out += b"\x01" + k + value.encode("utf-8", "surrogateescape") + b"\x00"
     return bytes(out)
 
 
-def load_shortcuts(path):
+def load_shortcuts(config):
+    """The account's entries, each an ordered list of fields."""
+    path = os.path.join(config, "shortcuts.vdf")
     if not os.path.exists(path):
-        return [("shortcuts", [])]
-    data = open(path, "rb").read()
-    items, _ = vdf_read(data, 0)
-    return items
+        return []
+    data = read_file(path)
+    if not data:
+        return []
+    try:
+        items, _ = vdf_read(data)
+        (name, entries), = items
+        # a file that doesn't come back out byte for byte isn't one to rewrite
+        if name.lower() != "shortcuts" or vdf_write(items) + b"\x08" != data:
+            raise ValueError("not laid out as expected")
+    except (ValueError, IndexError, struct.error) as error:
+        raise SystemExit("I can't read %s (%s), so I haven't changed anything" % (path, error))
+    return [entry for _, entry in entries]
 
 
-def save_shortcuts(path, items):
-    if os.path.exists(path):
-        shutil.copyfile(path, path + ".openmw-backup")
-    data = vdf_write(items) + b"\x08"
-    tmp = path + ".tmp"
-    open(tmp, "wb").write(data)
-    os.replace(tmp, path)
+def save_shortcuts(config, entries):
+    items = [("shortcuts", [(str(i), entry) for i, entry in enumerate(entries)])]
+    replace_file(os.path.join(config, "shortcuts.vdf"), vdf_write(items) + b"\x08")
 
 
-def field(entry, name):
-    for k, v in entry:
-        if k.lower() == name.lower():
-            return v
-    return None
+def accounts():
+    """Each Steam account's config folder. (userdata/0 belongs to nobody.)"""
+    return sorted(path for path in glob.glob(os.path.join(STEAM, "userdata/*/config"))
+                  if path.split("/")[-2].isdigit() and path.split("/")[-2] != "0")
 
 
-def entries(items):
-    for k, v in items:
-        if k.lower() == "shortcuts":
-            return v
-    raise ValueError("no shortcuts map")
+def account_name(config):
+    return "Steam account " + config.split("/")[-2]
 
 
-def shortcut_appid(exe_quoted, name):
-    return (binascii.crc32((exe_quoted + name).encode("utf-8")) & 0xFFFFFFFF) | 0x80000000
+# ---- entries -------------------------------------------------------------------
+
+def field(entry, name, default=""):
+    for key, value in entry:
+        if key.lower() == name.lower():
+            return value
+    return default
 
 
-# ---- text VDF (config.vdf: the compatibility tool) -----------------------------
-
-def without_mapping(text, appid):
-    """config.vdf without this app id's CompatToolMapping entry. Other sections key
-    blocks by app id too (Steam's own SizeOnDisk stats), so only the text between
-    CompatToolMapping's braces is touched."""
-    m = re.search(r'\n\t*"CompatToolMapping"\n\t*\{\n', text)
-    if not m:
-        return text
-    depth, end = 1, m.end()
-    while depth and end < len(text):
-        if text[end] == "{":
-            depth += 1
-        elif text[end] == "}":
-            depth -= 1
-        end += 1
-    end -= 1
-    body = re.sub(r'\t*"%d"\n\t*\{\n(?:\t*"[^"]*"\t+"[^"]*"\n)*\t*\}\n' % appid, "", text[m.end():end])
-    return text[:m.end()] + body + text[end:]
+def set_field(entry, name, value):
+    for i, (key, _) in enumerate(entry):
+        if key.lower() == name.lower():
+            entry[i] = (key, value)
+            return
+    entry.append((name, value))
 
 
-def set_compat(appid, tool):
-    path = os.path.join(STEAM, "config/config.vdf")
-    text = open(path).read()
-    shutil.copyfile(path, path + ".openmw-backup")
-    text = without_mapping(text, appid)   # (replace a mapping already there for this id)
-    m = re.search(r'(\n(\t*)"CompatToolMapping"\n\t*\{\n)', text)
-    if not m:
-        raise SystemExit("config.vdf has no CompatToolMapping")
-    tabs = m.group(2) + "\t"
-    block = ('%s"%d"\n%s{\n%s\t"name"\t\t"%s"\n%s\t"config"\t\t""\n%s\t"priority"\t\t"250"\n%s}\n'
-             % (tabs, appid, tabs, tabs, tool, tabs, tabs, tabs))
-    text = text[:m.end()] + block + text[m.end():]
-    open(path + ".tmp", "w").write(text)
-    os.replace(path + ".tmp", path)
+def unquoted(command):
+    """The path in an Exe or StartDir field, which Steam writes with or without quotes."""
+    command = command.strip()
+    return command[1:].split('"')[0] if command.startswith('"') else command
 
 
-def remove_compat(appid):
-    path = os.path.join(STEAM, "config/config.vdf")
-    text = open(path).read()
-    new = without_mapping(text, appid)
-    if new != text:
-        shutil.copyfile(path, path + ".openmw-backup")
-        open(path + ".tmp", "w").write(new)
-        os.replace(path + ".tmp", path)
+def same_path(a, b):
+    return bool(a) and (os.path.normpath(a) == os.path.normpath(b) or os.path.realpath(a) == os.path.realpath(b))
 
 
-# ---- Steam ---------------------------------------------------------------------
+def is_our_launcher(path):
+    """A launcher written by frame_setup.py, from any profile, or where one used to be."""
+    if os.path.basename(path) != LAUNCHER_NAME:
+        return False
+    try:
+        return b"/openmw_vr" in read_file(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
-def copy_art(cfg, art, appid):
-    """The library artwork, .jpg or .png as the package has it, into the user's grid
-    folder under the app id; a copy of the same picture in the other kind is taken
-    away, so Steam is never left showing an older one."""
-    grid = os.path.join(cfg, "grid")
+
+def starting(entries, launcher):
+    return [e for e in entries if not field(e, "Devkit", 0) and same_path(unquoted(field(e, "Exe")), launcher)]
+
+
+def find_entry(entries, title, launcher):
+    """(the entry that's already this game or None, entries with its title that aren't it)"""
+    named = [e for e in entries if field(e, "AppName") == title and not field(e, "Devkit", 0)]
+    others = [e for e in named if not is_our_launcher(unquoted(field(e, "Exe")))]
+    found = starting(entries, launcher) or [e for e in named if e not in others]
+    others = [e for e in others if e not in found]
+    # with more than one, the one that has been played
+    return max(found, key=lambda e: field(e, "LastPlayTime", 0), default=None), others
+
+
+def changes(entry, launcher, start_dir, icon, vr):
+    out = {}
+    if not same_path(unquoted(field(entry, "Exe")), launcher):
+        out["Exe"] = '"%s"' % launcher
+        out["StartDir"] = '"%s"' % start_dir
+    elif not os.path.isdir(unquoted(field(entry, "StartDir"))):
+        out["StartDir"] = '"%s"' % start_dir
+    if icon and not os.path.exists(field(entry, "icon")):
+        out["icon"] = icon
+    if vr and not field(entry, "OpenVR", 0):
+        out["OpenVR"] = 1
+    return out
+
+
+def new_entry(entries, title, launcher, start_dir, icon, vr):
+    exe = '"%s"' % launcher
+    # Steam's own id for a shortcut: crc32 of the quoted program and the name, with the top bit set
+    appid = binascii.crc32((exe + title).encode("utf-8", "surrogateescape")) | 0x80000000
+    while any(field(e, "appid", 0) == appid for e in entries):
+        appid = (appid + 1) | 0x80000000
+    return [("appid", appid), ("appname", title), ("Exe", exe), ("StartDir", '"%s"' % start_dir),
+            ("icon", icon), ("ShortcutPath", ""), ("LaunchOptions", ""), ("IsHidden", 0),
+            ("AllowDesktopConfig", 1), ("AllowOverlay", 1), ("OpenVR", int(vr)),
+            ("Devkit", 0), ("DevkitGameID", ""), ("DevkitOverrideAppID", 0),
+            ("LastPlayTime", 0), ("FlatpakAppID", ""), ("tags", [])]
+
+
+def fill_art(config, art, appid):
+    grid = os.path.join(config, "grid")
     os.makedirs(grid, exist_ok=True)
-    for src, name in (("header", "%d"), ("capsule", "%dp"), ("hero", "%d_hero"), ("logo", "%d_logo"), ("icon", "%d_icon")):
+    for source, name in ART.items():
+        if glob.glob(os.path.join(grid, name % appid + ".*")):
+            continue
         for ext in (".jpg", ".png"):
-            if os.path.exists(os.path.join(art, src + ext)):
-                shutil.copyfile(os.path.join(art, src + ext), os.path.join(grid, (name % appid) + ext))
-                other = os.path.join(grid, (name % appid) + (".png" if ext == ".jpg" else ".jpg"))
-                if os.path.exists(other):
-                    os.remove(other)
+            if os.path.exists(os.path.join(art, source + ext)):
+                shutil.copyfile(os.path.join(art, source + ext), os.path.join(grid, name % appid + ext))
                 break
 
 
-def set_steamvr(appid, refresh, eye):
-    """SteamVR's per-app settings: live with vrcmd if SteamVR runs, else in its file."""
-    vrcmd = "/opt/steamvr/bin/linuxarm64/vrcmd"
-    key = "steam.app.%d" % appid
-    done = os.path.exists(vrcmd)
-    if done:
-        for flag, field_, value in (("--set-settings-float", "preferredRefreshRate", refresh),
-                                    ("--set-settings-int", "resolutionOverride", eye)):
-            if value is None:
-                continue
-            r = subprocess.run([vrcmd, flag, "%s.%s" % (key, field_), str(value)], capture_output=True, text=True)
-            done = done and r.returncode == 0 and ("%s.%s=" % (key, field_)) in r.stdout
-    if not done:
-        import json
-        path = os.path.expanduser("~/.config/openvr/config/steamvr.vrsettings")
-        settings = json.load(open(path)) if os.path.exists(path) else {}
-        section = settings.setdefault(key, {})
-        if refresh is not None:
-            section["preferredRefreshRate"] = refresh
-        if eye is not None:
-            section["resolutionOverride"] = eye
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        json.dump(settings, open(path + ".tmp", "w"), indent=3)
-        os.replace(path + ".tmp", path)
-    print("SteamVR: %s at %s Hz, %s pixels an eye" % (key, refresh, eye))
+# ---- what's kept under the app id elsewhere ------------------------------------
 
+def remove_compat(appid):
+    """Takes the app id's entry out of config.vdf's CompatToolMapping. Other sections key
+    blocks by app id too, so only the text between that section's braces is touched."""
+    path = os.path.join(STEAM, "config/config.vdf")
+    if not os.path.exists(path):
+        return
+    text = read_file(path).decode("utf-8", "surrogateescape")
+    m = re.search(r'\n\t*"CompatToolMapping"\n\t*\{\n', text)
+    if not m:
+        return
+    depth, end = 1, m.end()
+    while depth and end < len(text):
+        depth += {"{": 1, "}": -1}.get(text[end], 0)
+        end += 1
+    body = re.sub(r'\t*"%d"\n\t*\{\n(?:\t*"[^"]*"\t+"[^"]*"\n)*\t*\}\n' % appid, "", text[m.end():end - 1])
+    new = text[:m.end()] + body + text[end - 1:]
+    if new != text:
+        replace_file(path, new.encode("utf-8", "surrogateescape"))
+
+
+def steamvr_settings():
+    if not os.path.exists(STEAMVR_SETTINGS):
+        return {}
+    try:
+        return json.loads(read_file(STEAMVR_SETTINGS))
+    except ValueError:
+        return None
+
+
+def set_steamvr(appid, refresh, eye):
+    """SteamVR's settings for the app, where it has none: live with vrcmd if SteamVR runs, else in its file."""
+    section = "steam.app.%d" % appid
+    settings = steamvr_settings()
+    if settings is None:
+        print("SteamVR: I can't read %s, so I left its settings alone" % STEAMVR_SETTINGS)
+        return
+    there = settings.get(section, {})
+    for flag, key, value in (("--set-settings-float", "preferredRefreshRate", refresh),
+                             ("--set-settings-int", "resolutionOverride", eye)):
+        if value is None:
+            continue
+        if key in there:
+            print("SteamVR: %s.%s stays at %s" % (section, key, there[key]))
+            continue
+        name = "%s.%s" % (section, key)
+        live = os.path.exists(VRCMD) and subprocess.run([VRCMD, flag, name, str(value)], capture_output=True, text=True)
+        if not (live and live.returncode == 0 and name + "=" in live.stdout):
+            settings = steamvr_settings() or {}
+            settings.setdefault(section, {})[key] = value
+            replace_file(STEAMVR_SETTINGS, json.dumps(settings, indent=3).encode())
+        print("SteamVR: %s set to %s" % (name, value))
+
+
+def remove_steamvr(appid):
+    settings = steamvr_settings()
+    if settings and settings.pop("steam.app.%d" % appid, None) is not None:
+        replace_file(STEAMVR_SETTINGS, json.dumps(settings, indent=3).encode())
+    for path in glob.glob(os.path.join(os.path.dirname(STEAMVR_SETTINGS), "openxr/steam.app.%d_*_binding.json" % appid)):
+        os.remove(path)
+
+
+# ---- Steam ---------------------------------------------------------------------
 
 def steam_running():
     return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
 
 
-def stop_steam():
-    if subprocess.run(["systemctl", "--user", "is-active", "-q", "steam.service"]).returncode == 0:
-        subprocess.run(["systemctl", "--user", "stop", "steam.service"], check=True)
-    else:
-        subprocess.run(["steam", "-shutdown"], capture_output=True)
-    for _ in range(60):
+class SteamStopped:
+    """Steam is stopped inside the with block, and started again if this stopped it."""
+
+    def __init__(self, keep):
+        self.keep = keep
+        self.service = self.stopped = False
+
+    def __enter__(self):
         if not steam_running():
-            return True
-        time.sleep(1)
-    return False
+            return
+        if self.keep:
+            raise SystemExit("Steam is running, and it has to be stopped to change its shortcuts")
+        print("Stopping Steam for a moment ...", flush=True)
+        self.service = subprocess.run(["systemctl", "--user", "is-active", "-q", "steam.service"]).returncode == 0
+        self.stopped = True
+        if self.service:
+            subprocess.run(["systemctl", "--user", "stop", "steam.service"], check=True)
+        else:
+            subprocess.run(["steam", "-shutdown"], capture_output=True)
+        for _ in range(60):
+            if not steam_running():
+                return
+            time.sleep(1)
+        self.__exit__()
+        raise SystemExit("Steam didn't stop, so I haven't changed its shortcuts")
+
+    def __exit__(self, *_):
+        if self.service:
+            subprocess.run(["systemctl", "--user", "start", "steam.service"], check=True)
+            print("Steam started again.")
+        elif self.stopped:
+            print("Start Steam again to see the change.")
 
 
-def start_steam(was_service):
-    if was_service:
-        subprocess.run(["systemctl", "--user", "start", "steam.service"], check=True)
-        print("Steam started again.")
+# ---- commands ------------------------------------------------------------------
+
+def add(title, launcher, start_dir, vr, icon, art, refresh, eye, keep):
+    if not accounts():
+        raise SystemExit("No Steam account here yet: sign in to Steam, then run this again")
+
+    def pending(config):
+        entry, _ = find_entry(load_shortcuts(config), title, launcher)
+        return entry is None or changes(entry, launcher, start_dir, icon, vr)
+
+    for config in accounts():
+        for entry in find_entry(load_shortcuts(config), title, launcher)[1]:
+            print("%s: another entry called %s starts %s, so I'm leaving it alone"
+                  % (account_name(config), title, unquoted(field(entry, "Exe"))))
+    if any(pending(config) for config in accounts()):
+        with SteamStopped(keep):
+            for config in accounts():   # (read again: Steam writes them as it stops)
+                entries = load_shortcuts(config)
+                entry, _ = find_entry(entries, title, launcher)
+                if entry is None:
+                    entry = new_entry(entries, title, launcher, start_dir, icon, vr)
+                    entries.append(entry)
+                    did = "added"
+                else:
+                    update = changes(entry, launcher, start_dir, icon, vr)
+                    if not update:
+                        continue
+                    for key, value in update.items():
+                        set_field(entry, key, value)
+                    did = "updated (%s)" % ", ".join(update)
+                save_shortcuts(config, entries)
+                print("%s: %s %s, app id %d" % (account_name(config), field(entry, "AppName"), did, field(entry, "appid")))
     else:
-        print("Start Steam again to see the change.")
+        print("%s is in the Steam library already, and nothing about its entry has to change." % title)
+
+    used = set()
+    for config in accounts():
+        entry, _ = find_entry(load_shortcuts(config), title, launcher)
+        used.add(field(entry, "appid"))
+        if art:
+            fill_art(config, art, field(entry, "appid"))
+    for appid in sorted(used):
+        set_steamvr(appid, refresh, eye)
 
 
-def user_files():
-    return sorted(glob.glob(os.path.join(STEAM, "userdata/*/config")))
+def remove(launcher, keep):
+    if not any(starting(load_shortcuts(config), launcher) for config in accounts()):
+        print("No Steam library entry starts %s." % launcher)
+        return
+    gone = set()
+    with SteamStopped(keep):
+        for config in accounts():
+            entries = load_shortcuts(config)
+            ours = starting(entries, launcher)
+            if not ours:
+                continue
+            save_shortcuts(config, [e for e in entries if e not in ours])
+            for entry in ours:
+                appid = field(entry, "appid")
+                gone.add(appid)
+                for name in ART.values():
+                    for path in glob.glob(os.path.join(config, "grid", name % appid + ".*")):
+                        os.remove(path)
+                print("%s: %s removed, app id %d" % (account_name(config), field(entry, "AppName"), appid))
+        for appid in gone:
+            remove_compat(appid)
+            remove_steamvr(appid)
 
 
 def main(argv):
-    if len(argv) < 3:
+    flags, options, words = {"--vr", "--keep-steam"}, {"--icon", "--art", "--refresh", "--eye"}, []
+    given = {}
+    rest = iter(argv[1:])
+    for word in rest:
+        if word in flags:
+            given[word] = True
+        elif word in options:
+            given[word] = next(rest)
+        else:
+            words.append(word)
+    number = lambda name: int(given[name]) if name in given else None
+    keep = "--keep-steam" in given
+    if len(words) == 4 and words[0] == "add":
+        add(*words[1:], "--vr" in given, given.get("--icon", ""), given.get("--art"),
+            number("--refresh"), number("--eye"), keep)
+    elif len(words) == 2 and words[0] == "remove":
+        remove(words[1], keep)
+    elif len(words) == 3 and words[0] == "appid":
+        found = {field(e, "appid") for e in (find_entry(load_shortcuts(c), *words[1:])[0] for c in accounts()) if e}
+        print("\n".join(map(str, sorted(found))))
+        return 0 if found else 1
+    else:
         print(__doc__)
         return 2
-    cmd, name = argv[1], argv[2]
-    keep = "--keep-steam" in argv
-    def opt(flag):
-        return argv[argv.index(flag) + 1] if flag in argv else None
-    compat, icon, art, vr = opt("--compat"), opt("--icon") or "", opt("--art"), "--vr" in argv
-    replace = opt("--replace-devkit")   # (add: a devkit title this one takes the place of, taken out in the same pass)
-    refresh = int(opt("--refresh")) if opt("--refresh") else None
-    eye = int(opt("--eye")) if opt("--eye") else None
-
-    if cmd == "add":
-        # (there already as it should be, with nothing to replace: no need to stop Steam)
-        exe, start_dir = argv[3], argv[4]
-        appid = shortcut_appid('"%s"' % exe, name)
-        current = True
-        for cfg in user_files():
-            found = False
-            for _, e in entries(load_shortcuts(os.path.join(cfg, "shortcuts.vdf"))):
-                devkit = (field(e, "Devkit") or ("int", 0))[1]
-                if replace is not None and devkit and (field(e, "DevkitGameID") or "") == replace:
-                    current = False
-                if (field(e, "appid") or ("int", 0))[1] == appid and (field(e, "AppName") or "") == name and \
-                        (field(e, "OpenVR") or ("int", 0))[1] == (1 if vr else 0) and (field(e, "icon") or "") == icon:
-                    found = True
-            current = current and found
-        if current and user_files():
-            for cfg in user_files():
-                if art:
-                    copy_art(cfg, art, appid)
-            if refresh is not None or eye is not None:
-                set_steamvr(appid, refresh, eye)
-            print("%s is in the Steam library already (app id %d); its artwork is up to date" % (name, appid))
-            return 0
-
-    if cmd == "appid":
-        for cfg in user_files():
-            for _, e in entries(load_shortcuts(os.path.join(cfg, "shortcuts.vdf"))):
-                if (field(e, "AppName") or "") == name and not (field(e, "Devkit") or ("int", 0))[1]:
-                    print(field(e, "appid")[1])
-                    return 0
-        return 1
-
-    if cmd not in ("add", "remove", "remove-devkit"):
-        print(__doc__)
-        return 2
-    was_service = subprocess.run(["systemctl", "--user", "is-active", "-q", "steam.service"]).returncode == 0
-    if steam_running():
-        if keep:
-            raise SystemExit("Steam is running: it must be stopped to change its shortcuts")
-        print("Stopping Steam for a moment ...")
-        if not stop_steam():
-            raise SystemExit("Steam did not stop")
-    try:
-        for cfg in user_files():
-            path = os.path.join(cfg, "shortcuts.vdf")
-            items = load_shortcuts(path)
-            shortcuts = entries(items)
-            if cmd == "add":
-                exe, start_dir = argv[3], argv[4]
-                quoted = '"%s"' % exe
-                appid = shortcut_appid(quoted, name)
-                def ours(e):
-                    devkit = (field(e, "Devkit") or ("int", 0))[1]
-                    return ((field(e, "AppName") or "") == name and not devkit) or \
-                        (replace is not None and devkit and (field(e, "DevkitGameID") or "") == replace)
-                for _, e in shortcuts:
-                    if ours(e) and field(e, "appid")[1] != appid:
-                        remove_compat(field(e, "appid")[1])
-                        for f in glob.glob(os.path.join(cfg, "grid", "%d*" % field(e, "appid")[1])):
-                            os.remove(f)
-                keep_entries = [(k, e) for k, e in shortcuts if not ours(e)]
-                entry = [("appid", ("int", appid)), ("appname", name), ("Exe", quoted), ("StartDir", '"%s"' % start_dir),
-                         ("icon", icon), ("ShortcutPath", ""), ("LaunchOptions", ""), ("IsHidden", ("int", 0)),
-                         ("AllowDesktopConfig", ("int", 1)), ("AllowOverlay", ("int", 1)), ("OpenVR", ("int", 1 if vr else 0)),
-                         ("Devkit", ("int", 0)), ("DevkitGameID", ""), ("DevkitOverrideAppID", ("int", 0)),
-                         ("LastPlayTime", ("int", 0)), ("FlatpakAppID", ""), ("tags", [])]
-                keep_entries.append(("", entry))
-                renumbered = [(str(i), e) for i, (_, e) in enumerate(keep_entries)]
-                items = [(k, renumbered if k.lower() == "shortcuts" else v) for k, v in items]
-                save_shortcuts(path, items)
-                if compat:
-                    set_compat(appid, compat)
-                if art:
-                    copy_art(cfg, art, appid)
-                print("%s: %s added (app id %d)" % (cfg.split("/")[-2], name, appid))
-            else:
-                gone = []
-                kept = []
-                for k, e in shortcuts:
-                    devkit = (field(e, "Devkit") or ("int", 0))[1]
-                    match = ((field(e, "DevkitGameID") or "") == name and devkit) if cmd == "remove-devkit" \
-                        else ((field(e, "AppName") or "") == name and not devkit)
-                    (gone if match else kept).append(e)
-                if gone:
-                    renumbered = [(str(i), e) for i, e in enumerate(kept)]
-                    items = [(k, renumbered if k.lower() == "shortcuts" else v) for k, v in items]
-                    save_shortcuts(path, items)
-                    for e in gone:
-                        old = field(e, "appid")[1]
-                        remove_compat(old)
-                        for f in glob.glob(os.path.join(cfg, "grid", "%d*" % old)):
-                            os.remove(f)
-                    print("%s: %s removed" % (cfg.split("/")[-2], name))
-    finally:
-        if not keep:
-            start_steam(was_service)
-    if cmd == "add" and (refresh is not None or eye is not None):
-        set_steamvr(shortcut_appid('"%s"' % argv[3], name), refresh, eye)
     return 0
 
 
