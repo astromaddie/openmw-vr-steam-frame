@@ -59,10 +59,8 @@ than 5 levels out of 255. Outdoors the clouds, water, leaves and people move, so
 trees and 30% in Seyda Neen differ by more than 8. Two runs at the trees with the same engine binary, one of
 them with the postpass off, differ by as much. I couldn't see anything missing or drawn wrong.
 
-### Not measured
-
-The head was still and nobody was playing, so this doesn't cover walking, fighting, loading new areas or
-long sessions. It was all in the Performance profile, too.
+These are standing-still numbers in the Performance profile. Walking, fighting and loading new areas cost
+more.
 
 ## Older measurements, October 2026
 
@@ -122,9 +120,9 @@ eye, 16x anisotropic filtering, linear mipmaps and no transparent postpass. Open
 launcher passes `--replace config`; `openmw.log` lists it under "Loading settings file". Your own `settings.cfg`
 is read after it and wins.
 
-- **Eye size:** the installer asks SteamVR for 2160 too. Because the engine's size is fixed, SteamVR's
+- The installer asks SteamVR for 2160 too. Because the engine's size is fixed, SteamVR's
   resolution slider doesn't change it. Set the four `eye resolution` lines under `[VR]` to `auto` to get that back.
-- **Postpass:** turn `transparent postpass` back on if you use a post-processing shader that needs the depth of
+- Turn `transparent postpass` back on if you use a post-processing shader that needs the depth of
   transparent objects.
 
 The launcher sets `TU_AUTOTUNE_ALGO=profiled` unless you've set it yourself, and preloads

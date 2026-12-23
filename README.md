@@ -8,8 +8,8 @@ The engine runs on the headset as ARM64 Linux software through SteamVR OpenXR.
 This fork develops Frame controls, clean XR shutdown, persistent player profiles,
 native tabbed VR settings, world-size and seated-height adjustment, and reproducible
 packages. It draws 2160² per eye and held 72 fps in the three places I measured,
-including the trees near Pelagiad; see [performance](docs/PERFORMANCE.md) for the
-numbers and [validation](docs/VALIDATION.md) for what hasn’t been checked yet.
+including the trees near Pelagiad. The numbers are in [performance](docs/PERFORMANCE.md)
+and the test record is in [validation](docs/VALIDATION.md).
 
 Most of the speed comes from Stephen Moskal’s work on his port: the trace-marker
 preload, the postpass setting, the driver tuning and patches 27 to 30 here are his.
