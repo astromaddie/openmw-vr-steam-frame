@@ -65,6 +65,8 @@ python3 "$REPO_DIR/scripts/prepare_source.py" "$SRC" "$PATCHES" "$SOURCE_COMMIT"
 # so OpenMW's CMake downloads and builds them statically. The Qt tools (launcher, editor, wizard)
 # are skipped. "-include cstdint" guards the older bundled deps against GCC 13+ no longer pulling
 # in <cstdint> transitively.
+# OpenMW asks for a static OpenXR loader too, but the SDK's option() ignores that on a first configure,
+# so it's set here. A shared one isn't an Ubuntu package and package.sh stops on it.
 step "Configure"
 cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
@@ -73,6 +75,7 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -DBoost_USE_STATIC_LIBS=ON \
     -DOPENMW_USE_SYSTEM_OSG=OFF -DOPENMW_USE_SYSTEM_BULLET=OFF -DOPENMW_USE_SYSTEM_MYGUI=OFF \
     -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_USE_SYSTEM_RECASTNAVIGATION=OFF \
+    -DDYNAMIC_LOADER=OFF \
     -DBUILD_OPENMW_VR=ON -DBUILD_OPENMW=ON -DBUILD_MWINIIMPORTER=ON \
     -DBUILD_LAUNCHER=OFF -DBUILD_OPENCS=OFF -DBUILD_WIZARD=OFF -DBUILD_ESSIMPORTER=OFF \
     -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF \
