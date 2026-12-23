@@ -173,6 +173,8 @@ def install(build, data, home, add_to_steam=True, saves=None, profile='openmw-fr
     atomic_write(launcher, '#!/bin/sh\nset -eu\ncd ' + shlex.quote(str(build)) + '\n'
                  + 'export OPENMW_DISABLE_CRASH_CATCHER=1\n'
                  + 'export LD_LIBRARY_PATH=' + shlex.quote(str(build / 'lib')) + ':"${LD_LIBRARY_PATH:-}"\n'
+                 # Turnip picks tiled or direct rendering for each pass from times it measures.
+                 + 'export TU_AUTOTUNE_ALGO="${TU_AUTOTUNE_ALGO:-profiled}"\n'
                  + preload
                  + 'exec ' + shlex.join(command) + ' "$@"\n', 0o755)
     atomic_write(config / 'frame-install.json', json.dumps({'version': 1, 'build': str(build),

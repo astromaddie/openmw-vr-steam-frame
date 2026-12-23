@@ -91,6 +91,12 @@ class SetupTests(unittest.TestCase):
         shim.unlink()
         self.assertNotIn('LD_PRELOAD', self.launcher_environment(build))
 
+    def test_launcher_sets_the_gpu_tuner_unless_told_otherwise(self):
+        environment = {k: v for k, v in os.environ.items() if k != 'TU_AUTOTUNE_ALGO'}
+        with patch.dict(os.environ, environment, clear=True):
+            self.assertEqual(self.launcher_environment(self.build)['TU_AUTOTUNE_ALGO'], 'profiled')
+            self.assertEqual(self.launcher_environment(self.build, TU_AUTOTUNE_ALGO='bandwidth')['TU_AUTOTUNE_ALGO'], 'bandwidth')
+
     def test_launcher_skips_the_shim_when_the_path_has_a_space(self):
         shim = self.build / 'lib/no_trace_marker.so'
         shim.parent.mkdir()
