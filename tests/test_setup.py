@@ -70,6 +70,33 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(args[:3], ['--replace', 'config', '--config'])
         self.assertIn(str(self.home / 'data/openmw-frame'), args)
 
+    def launcher_environment(self, build, **extra):
+        binary = build / 'openmw_vr'
+        binary.write_text('#!/bin/sh\nenv\n')
+        binary.chmod(0o755)
+        launcher = setup.install(build, self.data, self.home, False)
+        env = {k: v for k, v in os.environ.items() if k != 'LD_PRELOAD'}
+        out = subprocess.run([str(launcher)], env={**env, **extra}, text=True, capture_output=True, check=True).stdout
+        return dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+
+    def test_launcher_preloads_the_trace_marker_shim(self):
+        build = self.home / 'build'
+        shim = build / 'lib/no_trace_marker.so'
+        shim.parent.mkdir(parents=True)
+        shim.touch()
+        self.assertEqual(self.launcher_environment(build)['LD_PRELOAD'], str(shim))
+        # Whatever Steam preloads stays, after the shim.
+        self.assertEqual(self.launcher_environment(build, LD_PRELOAD='overlay.so')['LD_PRELOAD'], str(shim) + ':overlay.so')
+        self.assertNotIn('LD_PRELOAD', self.launcher_environment(build, OPENMW_FRAME_TRACE_MARKERS='1'))
+        shim.unlink()
+        self.assertNotIn('LD_PRELOAD', self.launcher_environment(build))
+
+    def test_launcher_skips_the_shim_when_the_path_has_a_space(self):
+        shim = self.build / 'lib/no_trace_marker.so'
+        shim.parent.mkdir()
+        shim.touch()
+        self.assertNotIn('LD_PRELOAD', self.launcher_environment(self.build))
+
     def test_save_import_copies_without_overwrite(self):
         source = self.home / 'old/saves/player'
         source.mkdir(parents=True)

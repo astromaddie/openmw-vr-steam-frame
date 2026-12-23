@@ -53,6 +53,8 @@ lic osg-ffmpeg-videoplayer.txt "$SRC/extern/osg-ffmpeg-videoplayer/License.txt"
 for f in "$SRC"/files/data/fonts/*License.txt; do lic "$(basename "$f")" "$f"; done
 
 python3 "$REPO_DIR/scripts/bundle_libraries.py" "$OUT"
+cp "$BUILD/lib/no_trace_marker.so" "$OUT/lib/"
+cp -r "$REPO_DIR/shim" "$OUT/"
 
 # Keep a corresponding engine-source archive alongside the binary package, including patches.
 tar -C "$SRC" --exclude=.git -cJf "$ROOT/dist/$NAME-source.tar.xz" .

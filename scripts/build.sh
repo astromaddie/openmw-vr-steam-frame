@@ -83,6 +83,11 @@ step "Build (-j$JOBS)"
 cmake --build "$BUILD" -j "$JOBS" -- -k 0
 cmp "$ROOT/logs/build-patches.sha256" <(cd "$REPO_DIR" && sha256sum patches/*.patch)
 
+# The launcher preloads this so Mesa stops writing trace markers on every draw call.
+step "Trace-marker shim"
+mkdir -p "$BUILD/lib"
+"${FRAME_CC:-cc}" -O2 -fPIC -shared -Wall -Wextra -o "$BUILD/lib/no_trace_marker.so" "$REPO_DIR/shim/no_trace_marker.c"
+
 step "DONE"
 git -C "$SRC" diff --binary > "$ROOT/logs/applied-source.patch"
 git -C "$SRC" rev-parse HEAD > "$ROOT/logs/source-commit"

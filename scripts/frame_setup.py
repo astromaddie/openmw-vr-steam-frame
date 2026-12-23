@@ -158,11 +158,22 @@ def install(build, data, home, add_to_steam=True, saves=None, profile='openmw-fr
     if saves:
         import_saves(saves, userdata / 'saves')
     launcher = userdata / 'OpenMW Frame'
+    # Stops Mesa writing a kernel trace marker on every draw call (shim/no_trace_marker.c). The loader splits
+    # LD_PRELOAD at spaces and colons, so a path with either can't be preloaded.
+    shim = build / 'lib/no_trace_marker.so'
+    preload = ''
+    if shim.is_file():
+        if re.search(r'[\s:]', str(shim)):
+            print('The path to this build has a space or a colon, so the launcher leaves out', shim.name)
+        else:
+            preload = ('if [ "${OPENMW_FRAME_TRACE_MARKERS:-0}" != 1 ] && [ -f ' + shlex.quote(str(shim)) + ' ]; then\n'
+                       + '    export LD_PRELOAD=' + shlex.quote(str(shim)) + '"${LD_PRELOAD:+:$LD_PRELOAD}"\nfi\n')
     command = [str(build / 'openmw_vr'), '--replace', 'config', '--config', str(config),
                '--user-data', str(userdata), '--resources', str(build / 'resources')]
     atomic_write(launcher, '#!/bin/sh\nset -eu\ncd ' + shlex.quote(str(build)) + '\n'
                  + 'export OPENMW_DISABLE_CRASH_CATCHER=1\n'
                  + 'export LD_LIBRARY_PATH=' + shlex.quote(str(build / 'lib')) + ':"${LD_LIBRARY_PATH:-}"\n'
+                 + preload
                  + 'exec ' + shlex.join(command) + ' "$@"\n', 0o755)
     atomic_write(config / 'frame-install.json', json.dumps({'version': 1, 'build': str(build),
                  'data': str(data), 'launcher': str(launcher)}, indent=2) + '\n')
