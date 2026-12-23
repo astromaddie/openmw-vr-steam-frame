@@ -1,0 +1,24 @@
+Copy depth and stencil together before the transparent pass.
+
+This is patch 09 (depth-stencil-copy) from Stephen Moskal's openmw-vr-steam-frame, unchanged.
+OpenMW copies the scene's depth into a second buffer before it draws transparent objects. Both buffers
+are packed depth-stencil, but the copy only asked for the depth. He found that this copy makes Mesa
+27's Zink crash in the next draw call at Pelagiad on SteamOS 0.5. Copying both gives the same depth.
+
+diff --git a/apps/openmw/mwrender/transparentpass.cpp b/apps/openmw/mwrender/transparentpass.cpp
+index 7dee522..9eb5b94 100644
+--- a/apps/openmw/mwrender/transparentpass.cpp
++++ b/apps/openmw/mwrender/transparentpass.cpp
+@@ -92,8 +92,11 @@ namespace MWRender
+         else
+         {
+             opaqueFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
++            // Depth and stencil together, although only the depth is wanted: both buffers are packed
++            // depth-stencil, and a depth-only copy of one makes Mesa 27's Zink (Steam Frame, SteamOS 0.5)
++            // crash in the next draw call.
+             ext->glBlitFramebuffer(0, 0, tex->getTextureWidth(), tex->getTextureHeight(), 0, 0, tex->getTextureWidth(),
+-                tex->getTextureHeight(), GL_DEPTH_BUFFER_BIT, GL_NEAREST);
++                tex->getTextureHeight(), GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+         }
+ 
+         msaaFbo ? msaaFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER)
