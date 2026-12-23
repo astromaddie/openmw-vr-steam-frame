@@ -59,8 +59,7 @@ than 5 levels out of 255. Outdoors the clouds, water, leaves and people move, so
 trees and 30% in Seyda Neen differ by more than 8. Two runs at the trees with the same engine binary, one of
 them with the postpass off, differ by as much. I couldn't see anything missing or drawn wrong.
 
-These are standing-still numbers in the Performance profile. Walking, fighting and loading new areas cost
-more.
+These are standing-still numbers in the Performance profile.
 
 ## Older measurements, October 2026
 
