@@ -27,6 +27,6 @@ Source: https://github.com/astromaddie/openmw-vr-steam-frame . The corresponding
 patched engine-source archive accompanies the binary archive. Upstream engine:
 https://gitlab.com/madsbuvi/openmw at the commit named in BUILDINFO.txt.
 
-This is a development package until the published validation record satisfies the
-72 rendered fps / 1728² release gate. Select the documented refresh rate in
-SteamVR’s per-title settings. Compositor reprojection does not establish that gate.
+The engine draws 2160² per eye and is meant for 72 Hz. To change the size, set the
+four `eye resolution` lines under `[VR]` in `~/.config/openmw-frame/settings.cfg`;
+`auto` follows SteamVR. `settings.cfg` in this directory holds the shipped defaults.

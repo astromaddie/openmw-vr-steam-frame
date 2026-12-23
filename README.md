@@ -7,9 +7,12 @@ The engine runs on the headset as ARM64 Linux software through SteamVR OpenXR.
 
 This fork develops Frame controls, clean XR shutdown, persistent player profiles,
 native tabbed VR settings, world-size and seated-height adjustment, and reproducible
-packages. The release target is **72 rendered fps at 1728² per
-eye**. The ancestor’s 33–40 fps measurements are historical; see
-[validation](docs/VALIDATION.md) for this fork’s evidence and remaining gates.
+packages. It draws 2160² per eye and held 72 fps in the three places I measured,
+including the trees near Pelagiad; see [performance](docs/PERFORMANCE.md) for the
+numbers and [validation](docs/VALIDATION.md) for what hasn’t been checked yet.
+
+Most of the speed comes from Stephen Moskal’s work on his port: the trace-marker
+preload, the postpass setting, the driver tuning and patches 27 to 30 here are his.
 
 You need your own Morrowind game data. No Bethesda assets are included. Vanilla
 Morrowind is the initial target; Tribunal and Bloodmoon are enabled when installed.

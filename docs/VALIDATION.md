@@ -115,7 +115,7 @@ negative case failed. Render captures must still be inspected for scene correctn
 - The process was gone and the booking released after collection. Audio settings
   were not changed.
 The inherited October 1 measurements remain in `PERFORMANCE.md` as historical
-author evidence, not measurements of this fork.
+author evidence, not measurements of this fork. The current ones are above them.
 
 Integrated startup diagnostics on the same device found a null VR GUI manager
 access in `WindowManager` cleanup during early engine teardown (SIGSEGV at address
@@ -281,3 +281,24 @@ native build/cache data, duplicate source staging, expanded packaging and privat
 QA data after recording the results. The current archives, patched source,
 useful before/after captures, profile backup and one previous compressed build
 for rollback remain. The installed author baseline and user game data are kept.
+
+### 2026-12-23 performance round
+
+SteamOS 0.5.11. These runs used a separate devkit title, a separate profile and a copy of a save, muted. The
+installed game wasn't touched. An OpenXR layer held the head still and recorded the frame loop. Timings are
+in [PERFORMANCE.md](PERFORMANCE.md).
+
+- **The installed release crashes outdoors.** `4bbd78e` exits with 139 on the first outdoor frames: three times
+  near Pelagiad, one of them without the measuring layer, and once in Seyda Neen. Patch 27 alone fixes it.
+- **The shipped settings are read** with the launcher's `--replace config`: `openmw.log` shows
+  `Loading settings file: .../settings.cfg` after `defaults.bin` and before the profile's file, and
+  `Selected x=2160, y=2160` for both eyes.
+- **Images:** both eyes at 1728 before and after in all three places. The indoor pair is within 5 of 255 levels.
+- **Source checks:** the installer, engine, pointer and scale tests pass, including the native OpenSceneGraph
+  render-order test in the ARM64 image. The Lua settings-panel tests weren't run this time, because the image
+  doesn't have the `lupa` module; none of the new patches touch Lua.
+- **Package:** a build from an empty directory packages, its checksums pass on the Frame, and its engine is
+  byte for byte the one that was measured (SHA256 `da677db7e88735a31f52d508f3379e541b4824959118f08e54d7bbf66ad8cd8e`).
+
+Still to check with controllers and a person: menus and the pointer, the settings panel, combat, walking
+between areas, saving, quitting, and a long session at 2160.

@@ -100,13 +100,25 @@ programs. Package the result in the ARM64 image as before: `package.sh` looks up
 | [`01-skip-osgdb-dae-without-collada.patch`](../patches/01-skip-osgdb-dae-without-collada.patch) | SteamOS has no COLLADA DOM, so the fetched OpenSceneGraph never builds its `.dae` plugin, and OpenMW's configure step fails on the missing `osgdb_dae` target. The patch drops the plugin when COLLADA is missing. Vanilla Morrowind models are NIF, so only some mods notice. |
 | [`02-shadowmanager-guard.patch`](../patches/02-shadowmanager-guard.patch) | OpenMW-VR's VR GUI and laser pointer set up their render state before OpenMW has created its ShadowManager, which aborts startup with "No ShadowManager exists yet". The patch only disables shadows on them once a ShadowManager exists. The upstream source already comments out a third such call for the same reason. |
 | [`03-larger-vr-ui.patch`](../patches/03-larger-vr-ui.patch) | Makes every auto-sized VR menu and HUD panel about a third larger (768 instead of 1024 pixels per meter), so Morrowind's small text is easier to read. The panels' render textures keep their size, so it costs no GPU time. Optional. |
+| [`04`](../patches/04-engine-frame-input-lifecycle.patch) to [`26`](../patches/26-modal-ui-priority.patch) | This fork's controls, settings panel, scale and posture, diagnostics, menu and shutdown work. Each file starts with what it does. |
+| [`27-copy-depth-with-stencil.patch`](../patches/27-copy-depth-with-stencil.patch) | Without it the game crashes as soon as an outdoor area is on screen on SteamOS 0.5.11. Stephen Moskal's patch 09. |
+| [`28-skip-unused-opaque-depth-copy.patch`](../patches/28-skip-unused-opaque-depth-copy.patch) | Skips a depth copy that only post-processing and soft particles read. His patch 11. |
+| [`29-single-sample-menu-textures.patch`](../patches/29-single-sample-menu-textures.patch) | The menu and HUD textures were multisampled by accident. His patch 13. |
+| [`30-draw-into-the-runtime-image.patch`](../patches/30-draw-into-the-runtime-image.patch) | Draws each eye straight into SteamVR's image instead of copying it there at the end. His patch 12, merged by hand over the diagnostics here. |
+
+What the last four do to the frame time is in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Build output
 
 `~/openmw-vr/build` is also the install: the engine runs in place, with its local `openmw.cfg` pointing at
 `./resources`. The files that matter are `openmw_vr`, `openmw`, `openmw-iniimporter`, `openmw.cfg`,
-`defaults.bin`, `overrides.bin`, `gamecontrollerdb.txt`, `openxrinteractionprofiles.xml` and `resources/`.
-`scripts/package.sh` copies exactly those into the binary release.
+`defaults.bin`, `overrides.bin`, `settings.cfg`, `gamecontrollerdb.txt`, `openxrinteractionprofiles.xml`,
+`resources/` and `lib/no_trace_marker.so`. `scripts/package.sh` copies those into the binary release.
+
+- `settings.cfg` comes from [`config/game-settings.cfg`](../config/game-settings.cfg). OpenMW reads it after
+  its own defaults and before the player's settings, so the player's file wins.
+- `no_trace_marker.so` comes from [`shim/no_trace_marker.c`](../shim/no_trace_marker.c), which Stephen Moskal
+  wrote. The launcher preloads it so Mesa doesn't write to the kernel's trace buffer on every draw call.
 
 ## Timing and resources
 

@@ -132,7 +132,9 @@ three patches.
 | Main menu upside down and mirrored; buttons in the wrong place; pointer misses | Branch only: an extra texture-matrix flip in the MyGUI render manager flips every GUI panel inside the eye images | Build the tag. *Not* a swapchain flip; see below |
 | Game won't close from the headset; `openmw_vr` ignores SIGTERM | A crash during shutdown (`xrDestroySpace` on an invalid handle, then glibc's "corrupted size vs. prev_size") after which OpenMW's crash catcher hangs | `OPENMW_DISABLE_CRASH_CATCHER=1` in the launcher; `pkill -KILL -x openmw_vr` if one is stuck |
 | UI text small and soft | Each VR panel samples the 1280×720 GUI from a 1024×1024 render texture, and auto-sized panels use 1024 px per meter | Font size 18 and [patch 03](../patches/03-larger-vr-ui.patch); see [PERFORMANCE.md](PERFORMANCE.md) for why the render texture wasn't enlarged |
-| Soft image, 33–40 fps | GPU and CPU time per frame are over the 13.9 ms budget at 72 Hz | [PERFORMANCE.md](PERFORMANCE.md) |
+| Soft image, 33–40 fps | Mesa wrote a kernel trace marker on every draw call, and the transparent objects were drawn twice | The preload, `transparent postpass = false` and patches 28 to 30; see [PERFORMANCE.md](PERFORMANCE.md) |
+| Segmentation fault (exit 139) as soon as an outdoor area is drawn, on SteamOS 0.5.11. Interiors are fine | OpenMW copies only the depth of a packed depth-stencil buffer, and Mesa 27's Zink crashes in the next draw call | [Patch 27](../patches/27-copy-depth-with-stencil.patch), found by Stephen Moskal |
+| `package.sh` stops at "Cannot identify license owner for ... libopenxr_loader.so.1" | The OpenXR SDK ignores OpenMW's request for a static loader the first time CMake runs | `build.sh` passes `-DDYNAMIC_LOADER=OFF` |
 | Headset rebooted during a build | Kernel bug on SteamOS 0.4.3 (`6.18.0-ge66bc2ca6f8c`): NULL-pointer dereference in `kswapd0` under memory pressure (build with 6 jobs, SteamVR, and a Steam game install at once) | Build with 4 jobs and downloads paused ([BUILDING.md](BUILDING.md#memory-pressure-can-crash-the-headset)); `journalctl -b -1` shows the oops |
 
 ### Upside-down menus and a misleading fix
