@@ -88,6 +88,9 @@ step "Trace-marker shim"
 mkdir -p "$BUILD/lib"
 "${FRAME_CC:-cc}" -O2 -fPIC -shared -Wall -Wextra -o "$BUILD/lib/no_trace_marker.so" "$REPO_DIR/shim/no_trace_marker.c"
 
+# OpenMW reads a settings.cfg beside the binary after its own defaults and before the player's.
+cp "$REPO_DIR/config/game-settings.cfg" "$BUILD/settings.cfg"
+
 step "DONE"
 git -C "$SRC" diff --binary > "$ROOT/logs/applied-source.patch"
 git -C "$SRC" rev-parse HEAD > "$ROOT/logs/source-commit"

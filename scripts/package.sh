@@ -25,6 +25,7 @@ mkdir -p "$OUT/licenses"
 # Like the build tree, the release runs in place: its local openmw.cfg points at ./resources.
 cp -a "$BUILD"/{openmw_vr,openmw,openmw-iniimporter,openmw.cfg,defaults.bin,gamecontrollerdb.txt} "$OUT/"
 cp -a "$BUILD"/{openxrinteractionprofiles.xml,resources} "$OUT/"
+cp "$REPO_DIR/config/game-settings.cfg" "$OUT/settings.cfg"
 [ -f "$BUILD/overrides.bin" ] && cp -a "$BUILD/overrides.bin" "$OUT/"
 strip --strip-unneeded "$OUT/openmw_vr" "$OUT/openmw" "$OUT/openmw-iniimporter"
 cp "$REPO_DIR/scripts/setup.sh" "$OUT/"
