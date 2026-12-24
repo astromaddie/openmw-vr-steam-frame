@@ -74,6 +74,8 @@ folder: the Steam launcher points to its executable and resources.
 
 ## Saves from the original Morrowind
 
+This is newer than the v0.2.0 download, so for now you need to build it yourself.
+
 Saves from the Steam game show up in the load menu by themselves, marked "Steam:". If
 you've been playing on a PC, start the original on the Frame once first, because Steam only
 brings cloud saves down then. Nearly everything carries over, but not all of it:
