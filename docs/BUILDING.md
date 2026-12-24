@@ -74,7 +74,7 @@ reads `~/.config/openxr/1/active_runtime.json`, which on the Frame points at Ste
 | `OPENMW_USE_SYSTEM_RECASTNAVIGATION=OFF` | Same (this is OpenMW's default) |
 | `CMAKE_PREFIX_PATH=~/openmw-vr/deps`, `Boost_USE_STATIC_LIBS=ON` | Use the Boost built above |
 | `CMAKE_CXX_FLAGS="-include cstdint"` | Some pinned dependencies predate GCC 13, which stopped including `<cstdint>` transitively; a precaution for GCC 15 |
-| `BUILD_OPENMW_VR=ON`, `BUILD_OPENMW=ON`, `BUILD_MWINIIMPORTER=ON` | The VR game, the same engine without VR, and the Morrowind.ini importer `setup.sh` uses |
+| `BUILD_OPENMW_VR=ON`, `BUILD_OPENMW=ON`, `BUILD_MWINIIMPORTER=ON`, `BUILD_ESSIMPORTER=ON` | The VR game, the same engine without VR, the Morrowind.ini importer `setup.sh` uses, and the converter for original saves |
 | `BUILD_LAUNCHER/OPENCS/WIZARD=OFF` | Qt tools aren't needed and would pull in more of Qt |
 | Other `BUILD_*` tools `OFF` | Not needed to play; saves build time |
 
@@ -105,14 +105,16 @@ programs. Package the result in the ARM64 image as before: `package.sh` looks up
 | [`28-skip-unused-opaque-depth-copy.patch`](../patches/28-skip-unused-opaque-depth-copy.patch) | Skips a depth copy that only post-processing and soft particles read. His patch 11. |
 | [`29-single-sample-menu-textures.patch`](../patches/29-single-sample-menu-textures.patch) | The menu and HUD textures were multisampled by accident. His patch 13. |
 | [`30-draw-into-the-runtime-image.patch`](../patches/30-draw-into-the-runtime-image.patch) | Draws each eye straight into SteamVR's image instead of copying it there at the end. His patch 12, merged by hand over the diagnostics here. |
+| [`31-import-original-saves.patch`](../patches/31-import-original-saves.patch) | Brings over what `openmw-essimporter` used to leave out of an original save: the journal, topics, start spells, and how people behave. See [SAVES.md](SAVES.md). |
+| [`32-copy-steam-saves-setting.patch`](../patches/32-copy-steam-saves-setting.patch) | The "Copy Steam Saves" switch in VR Settings. |
 
-What the last four do to the frame time is in [PERFORMANCE.md](PERFORMANCE.md).
+What patches 27 to 30 do to the frame time is in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Build output
 
 `~/openmw-vr/build` is also the install: the engine runs in place, with its local `openmw.cfg` pointing at
-`./resources`. The files that matter are `openmw_vr`, `openmw`, `openmw-iniimporter`, `openmw.cfg`,
-`defaults.bin`, `overrides.bin`, `settings.cfg`, `gamecontrollerdb.txt`, `openxrinteractionprofiles.xml`,
+`./resources`. The files that matter are `openmw_vr`, `openmw`, `openmw-iniimporter`, `openmw-essimporter`,
+`openmw.cfg`, `defaults.bin`, `overrides.bin`, `settings.cfg`, `gamecontrollerdb.txt`, `openxrinteractionprofiles.xml`,
 `resources/` and `lib/no_trace_marker.so`. `scripts/package.sh` copies those into the binary release.
 
 - `settings.cfg` comes from [`config/game-settings.cfg`](../config/game-settings.cfg). OpenMW reads it after

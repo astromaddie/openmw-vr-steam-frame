@@ -23,13 +23,14 @@ rm -rf "$OUT" "$ROOT/dist/$NAME.tar.xz" "$ROOT/dist/$NAME.tar.xz.sha256"
 mkdir -p "$OUT/licenses"
 
 # Like the build tree, the release runs in place: its local openmw.cfg points at ./resources.
-cp -a "$BUILD"/{openmw_vr,openmw,openmw-iniimporter,openmw.cfg,defaults.bin,gamecontrollerdb.txt} "$OUT/"
+cp -a "$BUILD"/{openmw_vr,openmw,openmw-iniimporter,openmw-essimporter,openmw.cfg,defaults.bin,gamecontrollerdb.txt} "$OUT/"
 cp -a "$BUILD"/{openxrinteractionprofiles.xml,resources} "$OUT/"
 cp "$REPO_DIR/config/game-settings.cfg" "$OUT/settings.cfg"
 [ -f "$BUILD/overrides.bin" ] && cp -a "$BUILD/overrides.bin" "$OUT/"
-strip --strip-unneeded "$OUT/openmw_vr" "$OUT/openmw" "$OUT/openmw-iniimporter"
+strip --strip-unneeded "$OUT/openmw_vr" "$OUT/openmw" "$OUT/openmw-iniimporter" \
+    "$OUT/openmw-essimporter"
 cp "$REPO_DIR/scripts/setup.sh" "$OUT/"
-cp "$REPO_DIR/scripts/frame_setup.py" "$OUT/"
+cp "$REPO_DIR/scripts/frame_setup.py" "$REPO_DIR/scripts/steam_saves.py" "$OUT/"
 cp "$ROOT/logs/source-sha256.json" "$OUT/SOURCE-SHA256.json"
 cp "$ROOT/logs/builder-image.txt" "$OUT/BUILDER-IMAGE.txt"
 dpkg-query -W > "$OUT/BUILD-PACKAGES.txt"

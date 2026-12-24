@@ -72,6 +72,14 @@ Settings live in `~/.config/openmw-frame`; saves in
 keeps them. Other OpenMW profiles are left alone. Keep your installed release
 folder: the Steam launcher points to its executable and resources.
 
+## Saves from the original Morrowind
+
+Saves from the Steam game show up in the load menu by themselves, marked "Steam:". If
+you've been playing on a PC, start the original on the Frame once first, because Steam only
+brings cloud saves down then. Nearly everything carries over, but not all of it:
+[docs/SAVES.md](docs/SAVES.md) says what gets lost. The original saves are only read.
+You can turn it off with "Copy Steam Saves" in VR Settings, under HUD & Menus.
+
 ## Build on macOS, Linux or Windows
 
 The Docker route produces ARM64 Linux executables on all three hosts. The engine

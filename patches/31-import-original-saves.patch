@@ -1,0 +1,2216 @@
+Bring over more of an original Morrowind save in openmw-essimporter.
+
+It used to leave out the journal and what people have said about each topic, and wrote the people and creatures
+around the player without a level or any behaviour, so enemies didn't fight. The save refers to the data files for
+these, so the importer reads them now, from the folders in openmw.cfg. Quests that are finished are marked so.
+
+Also:
+- People who have left the cell that they belong to, followers among them, are where they were.
+- Someone who follows or leads the player goes on doing it.
+- Doors and chests that have been unlocked stay that way when they have a key.
+- The dead stay dead without dying again, and keep what's on them.
+- What the player has emptied stays empty after a few months in the game.
+- Two rings are both worn.
+- The explored part of the local map outdoors comes along.
+- The powers of the race and the birthsign are there, and the spells that the character started with.
+- People have the powers of their race and the spells that go with their skills. The engine works those out when it
+  loads the save, which has a mark for that.
+- The kill count can be read, so saves with one don't stop the importer.
+- Nothing uninitialised is written.
+- One thing that can't be converted doesn't stop the whole save, and no pictures are left in the current folder.
+
+--label puts a text before the names of the character and the save in the load menu.
+
+diff --git a/apps/essimporter/CMakeLists.txt b/apps/essimporter/CMakeLists.txt
+index 32f9e98..45e751d 100644
+--- a/apps/essimporter/CMakeLists.txt
++++ b/apps/essimporter/CMakeLists.txt
+@@ -1,5 +1,6 @@
+ set(ESSIMPORTER_FILES
+     main.cpp
++    basegame.cpp
+     importer.cpp
+     importplayer.cpp
+     importnpcc.cpp
+@@ -21,6 +22,8 @@ set(ESSIMPORTER_FILES
+     convertacdt.cpp
+     convertnpcc.cpp
+     convertinventory.cpp
++    convertjournal.cpp
++    startspells.cpp
+     convertcrec.cpp
+     convertcntc.cpp
+     convertscri.cpp
+diff --git a/apps/essimporter/basegame.cpp b/apps/essimporter/basegame.cpp
+new file mode 100644
+index 0000000..a3bef2f
+--- /dev/null
++++ b/apps/essimporter/basegame.cpp
+@@ -0,0 +1,195 @@
++#include "basegame.hpp"
++
++#include <components/esm3/esmreader.hpp>
++#include <components/esm3/loadbsgn.hpp>
++#include <components/esm3/loadclas.hpp>
++#include <components/esm3/loadclot.hpp>
++#include <components/esm3/loadcrea.hpp>
++#include <components/esm3/loadfact.hpp>
++#include <components/esm3/loadgmst.hpp>
++#include <components/esm3/loadnpc.hpp>
++#include <components/esm3/loadrace.hpp>
++
++namespace ESSImport
++{
++    namespace
++    {
++        template <class T>
++        T loadRecord(ESM::ESMReader& esm)
++        {
++            T record;
++            bool isDeleted = false;
++            record.load(esm, isDeleted);
++            return record;
++        }
++
++        template <class Map>
++        const typename Map::mapped_type* find(const Map& map, const ESM::RefId& id)
++        {
++            const auto it = map.find(id);
++            return it == map.end() ? nullptr : &it->second;
++        }
++    }
++
++    void BaseGame::load(const std::filesystem::path& file, ToUTF8::Utf8Encoder& encoder)
++    {
++        ESM::ESMReader esm;
++        esm.setEncoder(&encoder);
++        esm.open(file);
++
++        Topic* topic = nullptr;
++        while (esm.hasMoreRecs())
++        {
++            const ESM::NAME name = esm.getRecName();
++            esm.getRecHeader();
++            switch (name.toInt())
++            {
++                case ESM::REC_DIAL:
++                {
++                    const auto record = loadRecord<ESM::Dialogue>(esm);
++                    topic = &mTopics[record.mId];
++                    if (record.mType != ESM::Dialogue::Unknown)
++                        topic->mType = record.mType;
++                    break;
++                }
++                case ESM::REC_INFO:
++                {
++                    ESM::DialInfo record;
++                    bool isDeleted = false;
++                    record.load(esm, isDeleted);
++                    if (topic == nullptr)
++                        break;
++                    if (isDeleted)
++                        topic->mInfos.erase(record.mId);
++                    else
++                    {
++                        if (record.mQuestStatus == ESM::DialInfo::QS_Name)
++                            topic->mQuestName = record.mResponse;
++                        topic->mInfos[record.mId] = Info{ std::move(record.mResponse), record.mQuestStatus };
++                    }
++                    break;
++                }
++                case ESM::REC_NPC_:
++                    addActor(loadRecord<ESM::NPC>(esm));
++                    break;
++                case ESM::REC_CREA:
++                    addActor(loadRecord<ESM::Creature>(esm));
++                    break;
++                case ESM::REC_CLOT:
++                {
++                    const auto record = loadRecord<ESM::Clothing>(esm);
++                    if (record.mData.mType == ESM::Clothing::Ring)
++                        mRings.insert(record.mId);
++                    break;
++                }
++                case ESM::REC_RACE:
++                {
++                    const auto record = loadRecord<ESM::Race>(esm);
++                    mNames[record.mId] = record.mName;
++                    mPowers[record.mId] = record.mPowers.mList;
++                    break;
++                }
++                case ESM::REC_BSGN:
++                {
++                    const auto record = loadRecord<ESM::BirthSign>(esm);
++                    mPowers[record.mId] = record.mPowers.mList;
++                    break;
++                }
++                case ESM::REC_SPEL:
++                {
++                    const auto record = loadRecord<ESM::Spell>(esm);
++                    mStartSpells.erase(record.mId);
++                    if (record.mData.mType == ESM::Spell::ST_Spell && record.mData.mFlags & ESM::Spell::F_PCStart)
++                        mStartSpells.emplace(record.mId, record);
++                    break;
++                }
++                case ESM::REC_MGEF:
++                {
++                    const auto record = loadRecord<ESM::MagicEffect>(esm);
++                    mMagicEffects.insert_or_assign(record.mId, record);
++                    break;
++                }
++                case ESM::REC_GMST:
++                {
++                    const auto record = loadRecord<ESM::GameSetting>(esm);
++                    if (record.mValue.getType() == ESM::VT_Int)
++                        mSettings[record.mId] = record.mValue.getInteger();
++                    else if (record.mValue.getType() == ESM::VT_Float)
++                        mSettings[record.mId] = record.mValue.getFloat();
++                    break;
++                }
++                case ESM::REC_CLAS:
++                {
++                    const auto record = loadRecord<ESM::Class>(esm);
++                    mNames[record.mId] = record.mName;
++                    break;
++                }
++                case ESM::REC_FACT:
++                {
++                    const auto record = loadRecord<ESM::Faction>(esm);
++                    mNames[record.mId] = record.mName;
++                    break;
++                }
++                default:
++                    esm.skipRecord();
++            }
++        }
++    }
++
++    void BaseGame::addActor(const ESM::NPC& npc)
++    {
++        Actor& actor = mActors[npc.mId];
++        actor.mName = npc.mName;
++        actor.mRace = npc.mRace;
++        actor.mClass = npc.mClass;
++        actor.mFaction = npc.mFaction;
++        actor.mLevel = npc.mNpdt.mLevel;
++        actor.mAiData = npc.mAiData;
++        if (!npc.mAiPackage.mList.empty())
++            actor.mAiPackages = npc.mAiPackage;
++    }
++
++    void BaseGame::addActor(const ESM::Creature& creature)
++    {
++        Actor& actor = mActors[creature.mId];
++        actor.mName = creature.mName;
++        actor.mLevel = creature.mData.mLevel;
++        actor.mAiData = creature.mAiData;
++        if (!creature.mAiPackage.mList.empty())
++            actor.mAiPackages = creature.mAiPackage;
++    }
++
++    const BaseGame::Topic* BaseGame::findTopic(const ESM::RefId& id) const
++    {
++        return find(mTopics, id);
++    }
++
++    const BaseGame::Actor* BaseGame::findActor(const ESM::RefId& id) const
++    {
++        return find(mActors, id);
++    }
++
++    std::vector<ESM::RefId> BaseGame::getPowers(const ESM::RefId& id) const
++    {
++        const std::vector<ESM::RefId>* powers = find(mPowers, id);
++        return powers == nullptr ? std::vector<ESM::RefId>() : *powers;
++    }
++
++    const ESM::MagicEffect* BaseGame::findMagicEffect(const ESM::RefId& id) const
++    {
++        return find(mMagicEffects, id);
++    }
++
++    float BaseGame::getSetting(std::string_view id, float fallback) const
++    {
++        const float* value = find(mSettings, ESM::RefId::stringRefId(id));
++        return value == nullptr ? fallback : *value;
++    }
++
++    std::string BaseGame::getName(const ESM::RefId& id) const
++    {
++        const std::string* name = find(mNames, id);
++        return name == nullptr ? std::string() : *name;
++    }
++
++}
+diff --git a/apps/essimporter/basegame.hpp b/apps/essimporter/basegame.hpp
+new file mode 100644
+index 0000000..584837e
+--- /dev/null
++++ b/apps/essimporter/basegame.hpp
+@@ -0,0 +1,100 @@
++#ifndef OPENMW_ESSIMPORT_BASEGAME_H
++#define OPENMW_ESSIMPORT_BASEGAME_H
++
++#include <filesystem>
++#include <map>
++#include <set>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include <components/esm/refid.hpp>
++#include <components/esm3/aipackage.hpp>
++#include <components/esm3/loaddial.hpp>
++#include <components/esm3/loadinfo.hpp>
++#include <components/esm3/loadmgef.hpp>
++#include <components/esm3/loadspel.hpp>
++
++namespace ESM
++{
++    struct Creature;
++    struct NPC;
++}
++
++namespace ToUTF8
++{
++    class Utf8Encoder;
++}
++
++namespace ESSImport
++{
++
++    /// A save refers to the data files for the text of the journal and for everything about an actor that it hasn't
++    /// changed. OpenMW's saves hold these, so the importer has to look them up.
++    class BaseGame
++    {
++    public:
++        struct Info
++        {
++            std::string mText;
++            ESM::DialInfo::QuestStatus mStatus = ESM::DialInfo::QS_None;
++        };
++
++        struct Topic
++        {
++            ESM::Dialogue::Type mType = ESM::Dialogue::Unknown;
++            std::string mQuestName;
++            std::map<ESM::RefId, Info> mInfos;
++        };
++
++        struct Actor
++        {
++            std::string mName;
++            ESM::RefId mRace;
++            ESM::RefId mClass;
++            ESM::RefId mFaction;
++            int mLevel = 1;
++            ESM::AIData mAiData{};
++            ESM::AIPackageList mAiPackages;
++        };
++
++        /// Later files override earlier ones, as in the game
++        void load(const std::filesystem::path& file, ToUTF8::Utf8Encoder& encoder);
++
++        const Topic* findTopic(const ESM::RefId& id) const;
++        const Actor* findActor(const ESM::RefId& id) const;
++        bool isRing(const ESM::RefId& id) const { return mRings.contains(id); }
++
++        /// The name of a race, class or faction, or nothing if there's no such thing
++        std::string getName(const ESM::RefId& id) const;
++
++        const std::map<ESM::RefId, Topic>& getTopics() const { return mTopics; }
++
++        /// The spells and powers that come with a race or birthsign
++        std::vector<ESM::RefId> getPowers(const ESM::RefId& id) const;
++
++        /// The spells that a new character can start with
++        const std::map<ESM::RefId, ESM::Spell>& getStartSpells() const { return mStartSpells; }
++
++        const ESM::MagicEffect* findMagicEffect(const ESM::RefId& id) const;
++        float getSetting(std::string_view id, float fallback) const;
++
++        /// For the records that the save itself has
++        void addActor(const ESM::NPC& npc);
++        void addActor(const ESM::Creature& creature);
++        void addRing(const ESM::RefId& id) { mRings.insert(id); }
++
++    private:
++        std::map<ESM::RefId, Topic> mTopics;
++        std::map<ESM::RefId, Actor> mActors;
++        std::map<ESM::RefId, std::string> mNames;
++        std::set<ESM::RefId> mRings;
++        std::map<ESM::RefId, std::vector<ESM::RefId>> mPowers;
++        std::map<ESM::RefId, ESM::Spell> mStartSpells;
++        std::map<ESM::RefId, ESM::MagicEffect> mMagicEffects;
++        std::map<ESM::RefId, float> mSettings;
++    };
++
++}
++
++#endif
+diff --git a/apps/essimporter/convertacdt.cpp b/apps/essimporter/convertacdt.cpp
+index defdab8..8abbbab 100644
+--- a/apps/essimporter/convertacdt.cpp
++++ b/apps/essimporter/convertacdt.cpp
+@@ -1,6 +1,12 @@
++#include <algorithm>
+ #include <iostream>
++#include <iterator>
+ #include <limits>
++#include <memory>
++#include <stdexcept>
+ #include <string>
++#include <string_view>
++#include <utility>
+ 
+ #include <components/misc/strings/lower.hpp>
+ 
+@@ -41,6 +47,103 @@ namespace ESSImport
+     void convertACSC(const ACSC& acsc, ESM::CreatureStats& cStats)
+     {
+         cStats.mDead = (acsc.mFlags & Dead) != 0;
++        // Or they'd die again, and count as another kill.
++        cStats.mDeathAnimationFinished = cStats.mDead;
++    }
++
++    namespace
++    {
++        template <class T>
++        ESM::AiSequence::AiPackageContainer makePackage(ESM::AiSequence::AiPackages type, std::unique_ptr<T> package)
++        {
++            return ESM::AiSequence::AiPackageContainer{ type, std::move(package) };
++        }
++
++        template <class T>
++        std::unique_ptr<T> makeTargetPackage(const ESM::AIPackage& source)
++        {
++            const ESM::AITarget& target = source.mTarget;
++            auto result = std::make_unique<T>();
++            result->mData = ESM::AiSequence::AiEscortData{ target.mX, target.mY, target.mZ, target.mDuration };
++            std::string_view id = target.mId.toStringView();
++            if (id == "PlayerSaveGame")
++                id = "player";
++            result->mTargetId = ESM::RefId::stringRefId(id);
++            result->mCellId = source.mCellName;
++            result->mRemainingDuration = target.mDuration;
++            result->mRepeat = target.mShouldRepeat != 0;
++            return result;
++        }
++
++        ESM::AiSequence::AiPackageContainer convertPackage(const ESM::AIPackage& source)
++        {
++            switch (source.mType)
++            {
++                case ESM::AI_Wander:
++                {
++                    const ESM::AIWander& wander = source.mWander;
++                    auto result = std::make_unique<ESM::AiSequence::AiWander>();
++                    result->mData.mDistance = wander.mDistance;
++                    result->mData.mDuration = wander.mDuration;
++                    result->mData.mTimeOfDay = wander.mTimeOfDay;
++                    std::copy(std::begin(wander.mIdle), std::end(wander.mIdle), std::begin(result->mData.mIdle));
++                    result->mData.mShouldRepeat = wander.mShouldRepeat;
++                    result->mDurationData.mRemainingDuration = wander.mDuration;
++                    result->mStoredInitialActorPosition = false;
++                    return makePackage(ESM::AiSequence::Ai_Wander, std::move(result));
++                }
++                case ESM::AI_Travel:
++                {
++                    auto result = std::make_unique<ESM::AiSequence::AiTravel>();
++                    result->mData = ESM::AiSequence::AiTravelData{ source.mTravel.mX, source.mTravel.mY,
++                        source.mTravel.mZ };
++                    result->mHidden = false;
++                    result->mRepeat = source.mTravel.mShouldRepeat != 0;
++                    return makePackage(ESM::AiSequence::Ai_Travel, std::move(result));
++                }
++                case ESM::AI_Escort:
++                    return makePackage(
++                        ESM::AiSequence::Ai_Escort, makeTargetPackage<ESM::AiSequence::AiEscort>(source));
++                case ESM::AI_Follow:
++                {
++                    auto result = makeTargetPackage<ESM::AiSequence::AiFollow>(source);
++                    result->mAlwaysFollow = false;
++                    result->mCommanded = false;
++                    result->mActive = true;
++                    return makePackage(ESM::AiSequence::Ai_Follow, std::move(result));
++                }
++                case ESM::AI_Activate:
++                {
++                    auto result = std::make_unique<ESM::AiSequence::AiActivate>();
++                    result->mTargetId = ESM::RefId::stringRefId(source.mActivate.mName.toStringView());
++                    result->mRepeat = source.mActivate.mShouldRepeat != 0;
++                    return makePackage(ESM::AiSequence::Ai_Activate, std::move(result));
++                }
++            }
++            throw std::runtime_error("Unknown AI package");
++        }
++    }
++
++    void convertActor(const BaseGame::Actor* base, const ESM::AIPackageList& packages, ESM::CreatureStats& cStats)
++    {
++        if (base != nullptr)
++        {
++            cStats.mLevel = base->mLevel;
++
++            const int settings[] = { base->mAiData.mHello, base->mAiData.mFight, base->mAiData.mFlee,
++                base->mAiData.mAlarm };
++            cStats.mHasAiSettings = true;
++            for (std::size_t i = 0; i < cStats.mAiSettings.size(); ++i)
++            {
++                cStats.mAiSettings[i].mBase = settings[i];
++                cStats.mAiSettings[i].mCurrent = settings[i];
++            }
++        }
++
++        // The save only has packages that a script has given
++        const ESM::AIPackageList& list = packages.mList.empty() && base != nullptr ? base->mAiPackages : packages;
++        for (const ESM::AIPackage& package : list.mList)
++            cStats.mAiSequence.mPackages.push_back(convertPackage(package));
+     }
+ 
+     void convertNpcData(const ActorData& actorData, ESM::NpcStats& npcStats)
+diff --git a/apps/essimporter/convertacdt.hpp b/apps/essimporter/convertacdt.hpp
+index 0331c38..682cd22 100644
+--- a/apps/essimporter/convertacdt.hpp
++++ b/apps/essimporter/convertacdt.hpp
+@@ -6,6 +6,7 @@
+ #include <components/esm3/loadskil.hpp>
+ #include <components/esm3/npcstats.hpp>
+ 
++#include "basegame.hpp"
+ #include "importacdt.hpp"
+ 
+ namespace ESSImport
+@@ -17,6 +18,9 @@ namespace ESSImport
+     void convertACDT(const ACDT& acdt, ESM::CreatureStats& cStats);
+     void convertACSC(const ACSC& acsc, ESM::CreatureStats& cStats);
+ 
++    /// Fills in what the save leaves to the data files
++    void convertActor(const BaseGame::Actor* base, const ESM::AIPackageList& packages, ESM::CreatureStats& cStats);
++
+     void convertNpcData(const ActorData& actorData, ESM::NpcStats& npcStats);
+ 
+     void convertANIS(const ANIS& anis, ESM::AnimationState& state);
+diff --git a/apps/essimporter/convertcntc.cpp b/apps/essimporter/convertcntc.cpp
+index 2b461ae..7fbf6a6 100644
+--- a/apps/essimporter/convertcntc.cpp
++++ b/apps/essimporter/convertcntc.cpp
+@@ -5,9 +5,9 @@
+ namespace ESSImport
+ {
+ 
+-    void convertCNTC(const CNTC& cntc, ESM::ContainerState& state)
++    void convertCNTC(const CNTC& cntc, ESM::ContainerState& state, const BaseGame& baseGame)
+     {
+-        convertInventory(cntc.mInventory, state.mInventory);
++        convertInventory(cntc.mInventory, state.mInventory, baseGame);
+     }
+ 
+ }
+diff --git a/apps/essimporter/convertcntc.hpp b/apps/essimporter/convertcntc.hpp
+index 2dc5194..64875f1 100644
+--- a/apps/essimporter/convertcntc.hpp
++++ b/apps/essimporter/convertcntc.hpp
+@@ -1,6 +1,7 @@
+ #ifndef OPENMW_ESSIMPORT_CONVERTCNTC_H
+ #define OPENMW_ESSIMPORT_CONVERTCNTC_H
+ 
++#include "basegame.hpp"
+ #include "importcntc.hpp"
+ 
+ #include <components/esm3/containerstate.hpp>
+@@ -8,7 +9,7 @@
+ namespace ESSImport
+ {
+ 
+-    void convertCNTC(const CNTC& cntc, ESM::ContainerState& state);
++    void convertCNTC(const CNTC& cntc, ESM::ContainerState& state, const BaseGame& baseGame);
+ 
+ }
+ 
+diff --git a/apps/essimporter/convertcrec.cpp b/apps/essimporter/convertcrec.cpp
+index f8233bc..4b75aca 100644
+--- a/apps/essimporter/convertcrec.cpp
++++ b/apps/essimporter/convertcrec.cpp
+@@ -5,9 +5,9 @@
+ namespace ESSImport
+ {
+ 
+-    void convertCREC(const CREC& crec, ESM::CreatureState& state)
++    void convertCREC(const CREC& crec, ESM::CreatureState& state, const BaseGame& baseGame)
+     {
+-        convertInventory(crec.mInventory, state.mInventory);
++        convertInventory(crec.mInventory, state.mInventory, baseGame);
+     }
+ 
+ }
+diff --git a/apps/essimporter/convertcrec.hpp b/apps/essimporter/convertcrec.hpp
+index fa2e7e8..e144e19 100644
+--- a/apps/essimporter/convertcrec.hpp
++++ b/apps/essimporter/convertcrec.hpp
+@@ -1,6 +1,7 @@
+ #ifndef OPENMW_ESSIMPORT_CONVERTCREC_H
+ #define OPENMW_ESSIMPORT_CONVERTCREC_H
+ 
++#include "basegame.hpp"
+ #include "importcrec.hpp"
+ 
+ #include <components/esm3/creaturestate.hpp>
+@@ -8,7 +9,7 @@
+ namespace ESSImport
+ {
+ 
+-    void convertCREC(const CREC& crec, ESM::CreatureState& state);
++    void convertCREC(const CREC& crec, ESM::CreatureState& state, const BaseGame& baseGame);
+ 
+ }
+ 
+diff --git a/apps/essimporter/converter.cpp b/apps/essimporter/converter.cpp
+index b6ab2ae..1a22a8e 100644
+--- a/apps/essimporter/converter.cpp
++++ b/apps/essimporter/converter.cpp
+@@ -2,12 +2,14 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <sstream>
+ #include <stdexcept>
+ 
+-#include <osgDB/WriteFile>
++#include <osgDB/Registry>
+ 
+ #include <components/esm3/containerstate.hpp>
+ #include <components/esm3/creaturestate.hpp>
++#include <components/esm3/fogstate.hpp>
+ 
+ #include <components/misc/constants.hpp>
+ 
+@@ -18,16 +20,6 @@
+ namespace
+ {
+ 
+-    void convertImage(char* data, size_t size, int width, int height, GLenum pf, const std::string& out)
+-    {
+-        osg::ref_ptr<osg::Image> image(new osg::Image);
+-        image->allocateImage(width, height, 1, pf, GL_UNSIGNED_BYTE);
+-        memcpy(image->data(), data, size);
+-        image->flipVertical();
+-
+-        osgDB::writeImageFile(*image, out);
+-    }
+-
+     void convertCellRef(const ESSImport::CellRef& cellref, ESM::ObjectState& objstate)
+     {
+         objstate.mEnabled = cellref.mEnabled;
+@@ -104,6 +96,12 @@ namespace ESSImport
+         data.resize(esm.getSubSize());
+         esm.getExact(data.data(), data.size());
+ 
++        if (maph.size < 9 || maph.size > 4096 || data.size() != std::size_t{ maph.size } * maph.size * 3)
++        {
++            std::cerr << "Warning: Skipped the world map (unexpected size)" << std::endl;
++            return;
++        }
++
+         mGlobalMapImage = new osg::Image;
+         mGlobalMapImage->allocateImage(maph.size, maph.size, 1, GL_RGB, GL_UNSIGNED_BYTE);
+         memcpy(mGlobalMapImage->data(), data.data(), data.size());
+@@ -115,6 +113,9 @@ namespace ESSImport
+ 
+     void ConvertFMAP::write(ESM::ESMWriter& esm) const
+     {
++        if (mGlobalMapImage == nullptr)
++            return;
++
+         int numcells = mGlobalMapImage->s() / 18; // NB truncating, doesn't divide perfectly
+                                                   // with the 512x512 map the game has by default
+         int cellSize = mGlobalMapImage->s() / numcells;
+@@ -157,8 +158,9 @@ namespace ESSImport
+             for (int x = 0; x < cellSize; ++x)
+                 for (int y = 0; y < cellSize; ++y)
+                 {
+-                    unsigned int col = *(unsigned int*)mGlobalMapImage->data(imageLeftSrc + x, imageTopSrc + y, 0);
+-                    *(unsigned int*)image2->data(imageLeftDst + x, imageTopDst + y, 0) = col;
++                    unsigned char* out = image2->data(imageLeftDst + x, imageTopDst + y);
++                    std::copy_n(mGlobalMapImage->data(imageLeftSrc + x, imageTopSrc + y), 3, out);
++                    out[3] = 0xff;
+                 }
+         }
+ 
+@@ -210,13 +212,8 @@ namespace ESSImport
+         Cell newcell;
+         newcell.mCell = cell;
+ 
+-        // fog of war
+-        // seems to be a 1-bit pixel format, 16*16 pixels
+-        // TODO: add bleeding of FOW into neighbouring cells (openmw handles this by writing to the textures,
+-        // MW handles it when rendering only)
+-        unsigned char nam8[32];
+-        // exterior has 1 NAM8, interior can have multiple ones, and have an extra 4 byte flag at the start
+-        // (probably offset of that specific fog texture?)
++        // The map that has been explored, 16 by 16 bits. An interior can have several, and has an extra 4 bytes at the
++        // start of each. How they lie over the interior isn't known, so those start unexplored.
+         while (esm.isNextSub("NAM8"))
+         {
+             if (cell.isExterior()) // TODO: NAM8 occasionally exists for cells that haven't been explored.
+@@ -231,47 +228,36 @@ namespace ESSImport
+                 esm.skip(4);
+             }
+ 
++            unsigned char nam8[32];
+             esm.getT(nam8);
+ 
+-            newcell.mFogOfWar.reserve(16 * 16);
+-            for (int x = 0; x < 16; ++x)
+-            {
+-                for (int y = 0; y < 16; ++y)
+-                {
+-                    size_t pos = x * 16 + y;
+-                    size_t bytepos = pos / 8;
+-                    assert(bytepos < 32);
+-                    int bit = pos % 8;
+-                    newcell.mFogOfWar.push_back(((nam8[bytepos] >> bit) & (0x1)) ? 0xffffffff : 0x000000ff);
+-                }
+-            }
+-
+             if (cell.isExterior())
+-            {
+-                std::ostringstream filename;
+-                filename << "fog_" << cell.mData.mX << "_" << cell.mData.mY << ".tga";
+-
+-                convertImage(
+-                    (char*)&newcell.mFogOfWar[0], newcell.mFogOfWar.size() * 4, 16, 16, GL_RGBA, filename.str());
+-            }
+-        }
+-
+-        // moved reference, not handled yet
+-        // NOTE: MVRF can also occur in within normal references (importcellref.cpp)?
+-        // this does not match the ESM file implementation,
+-        // verify if that can happen with ESM files too
+-        while (esm.isNextSub("MVRF"))
+-        {
+-            esm.skipHSub(); // skip MVRF
+-            esm.getSubName();
+-            esm.skipHSub(); // skip CNDT
++                for (std::size_t i = 0; i < newcell.mExplored.size(); ++i)
++                    newcell.mExplored[i] = (nam8[i / 8] >> (i % 8)) & 1;
+         }
+ 
+         std::vector<CellRef> cellrefs;
+-        while (esm.hasMoreSubs() && esm.peekNextSub("FRMR"))
++        while (esm.peekNextSub("MVRF") || esm.peekNextSub("FRMR"))
+         {
++            // A reference that isn't in this cell any more has the cell that it's in now before it
++            ESM::RefId movedTo;
++            while (esm.isNextSub("MVRF"))
++            {
++                esm.skipHSub();
++                int32_t grid[2];
++                if (esm.isNextSub("CNDT"))
++                {
++                    esm.getHT(grid);
++                    movedTo = ESM::RefId::esm3ExteriorCell(grid[0], grid[1]);
++                }
++                else
++                    movedTo = ESM::RefId::stringRefId(esm.getHNString("CNAM"));
++            }
++            if (!esm.peekNextSub("FRMR"))
++                break;
+             CellRef ref;
+             ref.load(esm);
++            ref.mMovedTo = std::move(movedTo);
+             cellrefs.push_back(ref);
+         }
+ 
+@@ -313,28 +299,83 @@ namespace ESSImport
+             mIntCells[cell.mName] = std::move(newcell);
+     }
+ 
++    /// See LocalMap::updatePlayer. The game only marks where the player has been, and clears a circle around it.
++    void ConvertCell::writeFog(const Cell& cell, ESM::ESMWriter& esm) const
++    {
++        constexpr int resolution = 32;
++        constexpr int points = 16;
++        constexpr float radius = 0.17f;
++
++        osg::ref_ptr<osg::Image> image(new osg::Image);
++        image->allocateImage(resolution, resolution, 1, GL_RGBA, GL_UNSIGNED_BYTE);
++        std::fill_n(reinterpret_cast<std::uint32_t*>(image->data()), resolution * resolution, 0xff000000);
++
++        for (int dx = -1; dx <= 1; ++dx)
++            for (int dy = -1; dy <= 1; ++dy)
++            {
++                const auto found = mExtCells.find({ cell.mCell.mData.mX + dx, cell.mCell.mData.mY + dy });
++                if (found == mExtCells.end())
++                    continue;
++                for (int i = 0; i < points * points; ++i)
++                {
++                    if (!found->second.mExplored[i])
++                        continue;
++                    const float x = dx + (i % points + 0.5f) / points;
++                    const float y = dy + (i / points + 0.5f) / points;
++                    for (int v = 0; v < resolution; ++v)
++                        for (int u = 0; u < resolution; ++u)
++                        {
++                            const float distanceX = static_cast<float>(u) / (resolution - 1) - x;
++                            const float distanceY = 1.f - static_cast<float>(v) / (resolution - 1) - y;
++                            const float distance
++                                = (distanceX * distanceX + distanceY * distanceY) / (radius * radius);
++                            unsigned char& alpha = *(image->data(u, v) + 3);
++                            alpha = std::min(alpha, static_cast<unsigned char>(std::min(distance, 1.f) * 255));
++                        }
++                }
++            }
++
++        std::ostringstream stream;
++        osgDB::ReaderWriter* writer = osgDB::Registry::instance()->getReaderWriterForExtension("png");
++        image->flipVertical();
++        if (writer == nullptr || !writer->writeImage(*image, stream).success())
++            throw std::runtime_error("Can't write a local map");
++
++        ESM::FogState fog;
++        const std::string data = stream.str();
++        fog.mFogTextures.push_back(
++            ESM::FogTexture{ cell.mCell.mData.mX, cell.mCell.mData.mY, std::vector<char>(data.begin(), data.end()) });
++        fog.save(esm, false);
++    }
++
+     void ConvertCell::writeCell(const Cell& cell, ESM::ESMWriter& esm) const
+     {
+         ESM::Cell esmcell = cell.mCell;
+         esm.startRecord(ESM::REC_CSTA);
+         ESM::CellState csta;
+-        csta.mHasFogOfWar = 0;
+-        csta.mLastRespawn.mDay = 0;
+-        csta.mLastRespawn.mHour = 0;
++        csta.mHasFogOfWar = cell.mExplored.any();
++        // The original does this for the whole world at once, every few months. Without a time, everything that the
++        // player has emptied would fill up again on the first visit.
++        const ESM::TimeStamp now{ mContext->mHour, mContext->mDaysPassed };
++        csta.mLastRespawn = now;
+         csta.mId = esmcell.mId;
+         csta.mIsInterior = !esmcell.isExterior();
+         esm.writeCellId(csta.mId);
+-        // TODO csta.mLastRespawn;
+-        // shouldn't be needed if we respawn on global schedule like in original MW
+         csta.mWaterLevel = esmcell.mWater;
+         csta.save(esm);
++        if (csta.mHasFogOfWar)
++            writeFog(cell, esm);
++
++        std::vector<std::pair<ESM::RefNum, ESM::RefId>> movedRefs;
++        const auto addMoved = [&](const CellRef& cellref, const ESM::RefNum& refNum) {
++            if (!cellref.mMovedTo.empty() && cellref.mMovedTo != esmcell.mId)
++                movedRefs.emplace_back(refNum, cellref.mMovedTo);
++        };
+ 
+         for (const auto& cellref : cell.mRefs)
+         {
+             ESM::CellRef out(cellref);
+ 
+-            // TODO: use mContext->mCreatures/mNpcs
+-
+             if (!isIndexedRefId(cellref.mIndexedRefId))
+             {
+                 // non-indexed RefNum, i.e. no CREC/NPCC/CNTC record associated with it
+@@ -349,6 +390,7 @@ namespace ESSImport
+                 convertCellRef(cellref, objstate);
+                 esm.writeHNT("OBJE", 0);
+                 objstate.save(esm);
++                addMoved(cellref, objstate.mRef.mRefNum);
+                 continue;
+             }
+             else
+@@ -367,14 +409,18 @@ namespace ESSImport
+                     objstate.mRef.mRefID = out.mRefID;
+                     // TODO: need more micromanagement here so we don't overwrite values
+                     // from the ESM with default values
++                    // The save doesn't say when. If it was long ago a body would vanish, and what's on it too.
++                    objstate.mCreatureStats.mTimeOfDeath = now;
+                     if (cellref.mActorData.mHasACDT)
+                         convertACDT(cellref.mActorData.mACDT, objstate.mCreatureStats);
+                     else
+                         objstate.mCreatureStats.mMissingACDT = true;
+                     if (cellref.mActorData.mHasACSC)
+                         convertACSC(cellref.mActorData.mACSC, objstate.mCreatureStats);
++                    objstate.mCreatureStats.mMissingSpells = true;
+                     convertNpcData(cellref.mActorData, objstate.mNpcStats);
+-                    convertNPCC(npccIt->second, objstate);
++                    convertActor(mContext->mBaseGame.findActor(out.mRefID), npccIt->second.mAiPackages, objstate.mCreatureStats);
++                    convertNPCC(npccIt->second, objstate, mContext->mBaseGame);
+                     convertCellRef(cellref, objstate);
+ 
+                     mContext->generateRefNum(objstate.mRef.mRefNum);
+@@ -382,6 +428,7 @@ namespace ESSImport
+ 
+                     esm.writeHNT("OBJE", ESM::REC_NPC_);
+                     objstate.save(esm);
++                    addMoved(cellref, objstate.mRef.mRefNum);
+                     continue;
+                 }
+ 
+@@ -392,7 +439,7 @@ namespace ESSImport
+                     objstate.blank();
+                     objstate.mRef = out;
+                     objstate.mRef.mRefID = out.mRefID;
+-                    convertCNTC(cntcIt->second, objstate);
++                    convertCNTC(cntcIt->second, objstate, mContext->mBaseGame);
+                     convertCellRef(cellref, objstate);
+                     esm.writeHNT("OBJE", ESM::REC_CONT);
+                     objstate.save(esm);
+@@ -408,13 +455,16 @@ namespace ESSImport
+                     objstate.mRef.mRefID = out.mRefID;
+                     // TODO: need more micromanagement here so we don't overwrite values
+                     // from the ESM with default values
++                    // The save doesn't say when. If it was long ago a body would vanish, and what's on it too.
++                    objstate.mCreatureStats.mTimeOfDeath = now;
+                     if (cellref.mActorData.mHasACDT)
+                         convertACDT(cellref.mActorData.mACDT, objstate.mCreatureStats);
+                     else
+                         objstate.mCreatureStats.mMissingACDT = true;
+                     if (cellref.mActorData.mHasACSC)
+                         convertACSC(cellref.mActorData.mACSC, objstate.mCreatureStats);
+-                    convertCREC(crecIt->second, objstate);
++                    convertActor(mContext->mBaseGame.findActor(out.mRefID), crecIt->second.mAiPackages, objstate.mCreatureStats);
++                    convertCREC(crecIt->second, objstate, mContext->mBaseGame);
+                     convertCellRef(cellref, objstate);
+ 
+                     mContext->generateRefNum(objstate.mRef.mRefNum);
+@@ -422,15 +472,20 @@ namespace ESSImport
+ 
+                     esm.writeHNT("OBJE", ESM::REC_CREA);
+                     objstate.save(esm);
++                    addMoved(cellref, objstate.mRef.mRefNum);
+                     continue;
+                 }
+ 
+-                std::stringstream error;
+-                error << "Can't find type for " << cellref.mIndexedRefId << std::endl;
+-                throw std::runtime_error(error.str());
++                std::cerr << "Warning: Skipped " << cellref.mIndexedRefId << " (can't find its type)" << std::endl;
+             }
+         }
+ 
++        for (const auto& [refNum, movedTo] : movedRefs)
++        {
++            esm.writeFormId(refNum, true, "MVRF");
++            esm.writeCellId(movedTo);
++        }
++
+         esm.endRecord(ESM::REC_CSTA);
+     }
+ 
+diff --git a/apps/essimporter/converter.hpp b/apps/essimporter/converter.hpp
+index d819bf2..70cc985 100644
+--- a/apps/essimporter/converter.hpp
++++ b/apps/essimporter/converter.hpp
+@@ -1,6 +1,8 @@
+ #ifndef OPENMW_ESSIMPORT_CONVERTER_H
+ #define OPENMW_ESSIMPORT_CONVERTER_H
+ 
++#include <bitset>
++#include <iostream>
+ #include <limits>
+ 
+ #include <osg/Image>
+@@ -16,6 +18,7 @@
+ #include <components/esm3/loadbook.hpp>
+ #include <components/esm3/loadcell.hpp>
+ #include <components/esm3/loadclas.hpp>
++#include <components/esm3/loadclot.hpp>
+ #include <components/esm3/loadcrea.hpp>
+ #include <components/esm3/loadfact.hpp>
+ #include <components/esm3/loadglob.hpp>
+@@ -42,6 +45,7 @@
+ #include "importsplm.h"
+ 
+ #include "convertacdt.hpp"
++#include "convertjournal.hpp"
+ #include "convertnpcc.hpp"
+ #include "convertplayer.hpp"
+ #include "convertscpt.hpp"
+@@ -117,13 +121,13 @@ namespace ESSImport
+                 // it will apply to ALL instances of the class. seems to be the reason for the
+                 // "feature" in MW where changing AI settings of one guard will change it for all guards of that refID.
+                 mContext->mNpcs[npc.mId] = npc;
++                mContext->mBaseGame.addActor(npc);
+             }
+             else
+             {
+                 mContext->mPlayer.mObject.mCreatureStats.mLevel = npc.mNpdt.mLevel;
+                 mContext->mPlayerBase = npc;
+-                // FIXME: player start spells and birthsign spells aren't listed here,
+-                // need to fix openmw to account for this
++                // The spells that the character started with aren't listed here, see startspells.hpp
+                 mContext->mPlayer.mObject.mCreatureStats.mSpells.mSpells = npc.mSpells.mList;
+ 
+                 // Clear the list now that we've written it, this prevents issues cropping up with
+@@ -148,6 +152,7 @@ namespace ESSImport
+ 
+             creature.load(esm, isDeleted);
+             mContext->mCreatures[creature.mId] = creature;
++            mContext->mBaseGame.addActor(creature);
+         }
+     };
+ 
+@@ -172,6 +177,8 @@ namespace ESSImport
+                 mContext->mMonth = global.mValue.getInteger();
+             if (global.mId == "year")
+                 mContext->mYear = global.mValue.getInteger();
++            if (global.mId == "dayspassed")
++                mContext->mDaysPassed = global.mValue.getInteger();
+             mRecords[global.mId] = global;
+         }
+     };
+@@ -192,6 +199,22 @@ namespace ESSImport
+         }
+     };
+ 
++    class ConvertCLOT : public DefaultConverter<ESM::Clothing>
++    {
++    public:
++        void read(ESM::ESMReader& esm) override
++        {
++            ESM::Clothing clothing;
++            bool isDeleted = false;
++
++            clothing.load(esm, isDeleted);
++            if (clothing.mData.mType == ESM::Clothing::Ring)
++                mContext->mBaseGame.addRing(clothing.mId);
++
++            mRecords[clothing.mId] = clothing;
++        }
++    };
++
+     class ConvertBook : public DefaultConverter<ESM::Book>
+     {
+     public:
+@@ -218,7 +241,7 @@ namespace ESSImport
+             npcc.load(esm);
+             if (id == "PlayerSaveGame")
+             {
+-                convertNPCC(npcc, mContext->mPlayer.mObject);
++                convertNPCC(npcc, mContext->mPlayer.mObject, mContext->mBaseGame);
+             }
+             else
+             {
+@@ -348,7 +371,8 @@ namespace ESSImport
+         {
+             ESM::Cell mCell;
+             std::vector<CellRef> mRefs;
+-            std::vector<unsigned int> mFogOfWar;
++            // the parts of an exterior cell that show on the local map: 16 rows from the south, each from the west
++            std::bitset<16 * 16> mExplored;
+         };
+ 
+         std::map<std::string, Cell, Misc::StringUtils::CiComp> mIntCells;
+@@ -357,6 +381,7 @@ namespace ESSImport
+         std::vector<ESM::CustomMarker> mMarkers;
+ 
+         void writeCell(const Cell& cell, ESM::ESMWriter& esm) const;
++        void writeFog(const Cell& cell, ESM::ESMWriter& esm) const;
+     };
+ 
+     class ConvertKLST : public Converter
+@@ -459,12 +484,8 @@ namespace ESSImport
+         std::map<std::string, std::set<Owner>> mStolenItems;
+     };
+ 
+-    /// Seen responses for a dialogue topic?
+-    /// Each DIAL record is followed by a number of INFO records, I believe, just like in ESMs
+-    /// Dialogue conversion problems:
+-    /// - Journal is stored in one continuous HTML markup rather than each entry separately with associated info ID.
+-    /// - Seen dialogue responses only store the INFO id, rather than the fulltext.
+-    /// - Quest stages only store the INFO id, rather than the journal entry fulltext.
++    /// Seen responses for a dialogue topic, or the entries of a quest that are in the journal.
++    /// Each DIAL record is followed by its INFO records, just like in ESMs. See convertjournal.cpp.
+     class ConvertINFO : public Converter
+     {
+     public:
+@@ -472,6 +493,8 @@ namespace ESSImport
+         {
+             INFO info;
+             info.load(esm);
++            if (!info.mInfo.empty())
++                mContext->mSeenInfos.push_back(SeenInfo{ mContext->mCurrentTopic, info.mInfo, info.mActorRefId });
+         }
+     };
+ 
+@@ -480,28 +503,13 @@ namespace ESSImport
+     public:
+         void read(ESM::ESMReader& esm) override
+         {
+-            std::string id = esm.getHNString("NAME");
++            mContext->mCurrentTopic = ESM::RefId::stringRefId(esm.getHNString("NAME"));
+             DIAL dial;
+             dial.load(esm);
+             if (dial.mIndex > 0)
+-                mDials[id] = dial;
++                mContext->mQuestIndices[mContext->mCurrentTopic] = dial.mIndex;
+         }
+-        void write(ESM::ESMWriter& esm) const override
+-        {
+-            for (auto it = mDials.begin(); it != mDials.end(); ++it)
+-            {
+-                esm.startRecord(ESM::REC_QUES);
+-                ESM::QuestState state;
+-                state.mFinished = 0;
+-                state.mState = it->second.mIndex;
+-                state.mTopic = ESM::RefId::stringRefId(it->first);
+-                state.save(esm);
+-                esm.endRecord(ESM::REC_QUES);
+-            }
+-        }
+-
+-    private:
+-        std::map<std::string, DIAL> mDials;
++        void write(ESM::ESMWriter& esm) const override { writeJournal(*mContext, esm); }
+     };
+ 
+     class ConvertQUES : public Converter
+@@ -522,6 +530,7 @@ namespace ESSImport
+         {
+             JOUR journal;
+             journal.load(esm);
++            mContext->mJournal = std::move(journal.mText);
+         }
+     };
+ 
+@@ -539,16 +548,14 @@ namespace ESSImport
+             mHasGame = true;
+         }
+ 
+-        int validateWeatherID(int weatherID) const
++        int validateWeatherID(int weatherID, int fallback) const
+         {
+             if (weatherID >= -1 && weatherID < 10)
+             {
+                 return weatherID;
+             }
+-            else
+-            {
+-                throw std::runtime_error("Invalid weather ID: " + std::to_string(weatherID));
+-            }
++            std::cerr << "Warning: Invalid weather ID: " << weatherID << std::endl;
++            return fallback;
+         }
+ 
+         void write(ESM::ESMWriter& esm) const override
+@@ -561,8 +568,8 @@ namespace ESSImport
+             weather.mFastForward = false;
+             weather.mWeatherUpdateTime = mGame.mGMDT.mTimeOfNextTransition - mContext->mHour;
+             weather.mTransitionFactor = 1 - (mGame.mGMDT.mWeatherTransition / 100.0f);
+-            weather.mCurrentWeather = validateWeatherID(mGame.mGMDT.mCurrentWeather);
+-            weather.mNextWeather = validateWeatherID(mGame.mGMDT.mNextWeather);
++            weather.mCurrentWeather = validateWeatherID(mGame.mGMDT.mCurrentWeather, 0);
++            weather.mNextWeather = validateWeatherID(mGame.mGMDT.mNextWeather, -1);
+             weather.mQueuedWeather = -1;
+             // TODO: Determine how ModRegion modifiers are saved in Morrowind.
+             weather.save(esm);
+diff --git a/apps/essimporter/convertinventory.cpp b/apps/essimporter/convertinventory.cpp
+index 7025b0a..55cf55d 100644
+--- a/apps/essimporter/convertinventory.cpp
++++ b/apps/essimporter/convertinventory.cpp
+@@ -4,11 +4,18 @@
+ 
+ #include <cstdlib>
+ 
++#include "convertscri.hpp"
++
+ namespace ESSImport
+ {
+ 
+-    void convertInventory(const Inventory& inventory, ESM::InventoryState& state)
++    void convertInventory(const Inventory& inventory, ESM::InventoryState& state, const BaseGame& baseGame)
+     {
++        // InventoryStore's slots
++        constexpr int leftRing = 12;
++        constexpr int rightRing = 13;
++        bool hasLeftRing = false;
++
+         uint32_t index = 0;
+         for (const auto& item : inventory.mItems)
+         {
+@@ -17,12 +24,21 @@ namespace ESSImport
+             objstate.mRef = item;
+             objstate.mRef.mRefID = ESM::RefId::stringRefId(item.mId);
+             objstate.mRef.mCount = item.mCount;
++            convertSCRI(item.mSCRI, objstate.mLocals);
++            objstate.mHasLocals = !objstate.mLocals.mVariables.empty();
+             state.mItems.push_back(objstate);
+             if (item.mRelativeEquipmentSlot != -1)
+-                // Note we should really write the absolute slot here, which we do not know about
+-                // Not a big deal, OpenMW will auto-correct to a valid slot, the only problem is when
+-                // an item could be equipped in two different slots (e.g. equipped two rings)
+-                state.mEquipmentSlots[index] = item.mRelativeEquipmentSlot;
++            {
++                // We should really write the absolute slot here, which we do not know about. OpenMW will correct it to
++                // the first valid slot, which is only a problem for things that have two: rings.
++                int slot = item.mRelativeEquipmentSlot;
++                if (baseGame.isRing(objstate.mRef.mRefID))
++                {
++                    slot = hasLeftRing ? rightRing : leftRing;
++                    hasLeftRing = true;
++                }
++                state.mEquipmentSlots[index] = slot;
++            }
+             ++index;
+         }
+     }
+diff --git a/apps/essimporter/convertinventory.hpp b/apps/essimporter/convertinventory.hpp
+index baa10d4..4788edc 100644
+--- a/apps/essimporter/convertinventory.hpp
++++ b/apps/essimporter/convertinventory.hpp
+@@ -1,6 +1,7 @@
+ #ifndef OPENMW_ESSIMPORT_CONVERTINVENTORY_H
+ #define OPENMW_ESSIMPORT_CONVERTINVENTORY_H
+ 
++#include "basegame.hpp"
+ #include "importinventory.hpp"
+ 
+ #include <components/esm3/inventorystate.hpp>
+@@ -8,7 +9,7 @@
+ namespace ESSImport
+ {
+ 
+-    void convertInventory(const Inventory& inventory, ESM::InventoryState& state);
++    void convertInventory(const Inventory& inventory, ESM::InventoryState& state, const BaseGame& baseGame);
+ 
+ }
+ 
+diff --git a/apps/essimporter/convertjournal.cpp b/apps/essimporter/convertjournal.cpp
+new file mode 100644
+index 0000000..4f6d3d8
+--- /dev/null
++++ b/apps/essimporter/convertjournal.cpp
+@@ -0,0 +1,328 @@
++#include "convertjournal.hpp"
++
++#include <algorithm>
++#include <array>
++#include <iostream>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include <components/esm/defs.hpp>
++#include <components/esm3/esmwriter.hpp>
++#include <components/esm3/journalentry.hpp>
++#include <components/esm3/queststate.hpp>
++#include <components/misc/strings/algorithm.hpp>
++#include <components/misc/strings/lower.hpp>
++
++#include "importercontext.hpp"
++
++namespace ESSImport
++{
++    namespace
++    {
++        struct Entry
++        {
++            std::string mDate;
++            std::string mText;
++            const SeenInfo* mInfo = nullptr;
++        };
++
++        /// The game puts @ and # around the topics in its text, and OpenMW finds the topics itself
++        std::string cleanText(std::string_view text)
++        {
++            std::string result;
++            for (const char c : text)
++            {
++                if (c == '@' || c == '#' || c == '\r')
++                    continue;
++                result += c;
++            }
++            const auto first = result.find_first_not_of(" \n\t");
++            if (first == std::string::npos)
++                return {};
++            return result.substr(first, result.find_last_not_of(" \n\t") - first + 1);
++        }
++
++        /// The journal is one page of HTML: a coloured date, <BR>, the entry's text and <P> for each entry
++        std::vector<Entry> splitJournal(std::string_view page)
++        {
++            constexpr std::string_view dateStart = "<FONT COLOR=\"9F0000\">";
++            constexpr std::string_view dateEnd = "</FONT><BR>";
++            constexpr std::string_view textEnd = "<P>";
++
++            std::vector<Entry> result;
++            std::size_t at = page.find(dateStart);
++            while (at != std::string_view::npos)
++            {
++                at += dateStart.size();
++                const std::size_t next = page.find(dateStart, at);
++                std::string_view part = page.substr(at, next == std::string_view::npos ? next : next - at);
++                at = next;
++
++                const std::size_t split = part.find(dateEnd);
++                if (split == std::string_view::npos)
++                    continue;
++                std::string_view text = part.substr(split + dateEnd.size());
++                if (const std::size_t end = text.rfind(textEnd); end != std::string_view::npos)
++                    text = text.substr(0, end);
++
++                Entry entry{ std::string(part.substr(0, split)), cleanText(text) };
++                if (!entry.mText.empty())
++                    result.push_back(std::move(entry));
++            }
++            return result;
++        }
++
++        bool isDefine(char c)
++        {
++            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
++        }
++
++        /// Whether the text is what the game makes of the pattern, which can have names like %PCName in it
++        bool matches(std::string_view pattern, std::string_view text)
++        {
++            std::size_t at = 0;
++            bool gap = false;
++            while (!pattern.empty())
++            {
++                const std::size_t define = pattern.find('%');
++                const std::string_view literal = pattern.substr(0, define);
++                const std::size_t found = define == std::string_view::npos && gap && text.size() >= literal.size()
++                    ? text.size() - literal.size()
++                    : text.find(literal, at);
++                if (found == std::string_view::npos || found < at || (!gap && found != at)
++                    || text.substr(found, literal.size()) != literal)
++                    return false;
++                at = found + literal.size();
++                if (define == std::string_view::npos)
++                    return at == text.size();
++                pattern.remove_prefix(define + 1);
++                while (!pattern.empty() && isDefine(pattern.front()))
++                    pattern.remove_prefix(1);
++                gap = true;
++            }
++            return gap || at == text.size();
++        }
++
++        /// Fills in the names. Returns nothing if there's one that the save doesn't tell.
++        std::optional<std::string> fillDefines(
++            std::string_view text, const Context& context, const BaseGame::Actor& speaker)
++        {
++            std::string result;
++            while (!text.empty())
++            {
++                const std::size_t define = text.find('%');
++                result += text.substr(0, define);
++                if (define == std::string_view::npos)
++                    break;
++                text.remove_prefix(define + 1);
++                std::size_t length = 0;
++                while (length < text.size() && isDefine(text[length]))
++                    ++length;
++                const std::string name = Misc::StringUtils::lowerCase(text.substr(0, length));
++                text.remove_prefix(length);
++
++                std::string value;
++                if (name.empty())
++                    value = "%";
++                else if (name == "pcname")
++                    value = context.mPlayerBase.mName;
++                else if (name == "pcrace")
++                    value = context.mBaseGame.getName(context.mPlayerBase.mRace);
++                else if (name == "pcclass")
++                    value = context.mCustomPlayerClassName.empty()
++                        ? context.mBaseGame.getName(context.mPlayerBase.mClass)
++                        : context.mCustomPlayerClassName;
++                else if (name == "name")
++                    value = speaker.mName;
++                else if (name == "race")
++                    value = context.mBaseGame.getName(speaker.mRace);
++                else if (name == "class")
++                    value = context.mBaseGame.getName(speaker.mClass);
++                else if (name == "faction")
++                    value = context.mBaseGame.getName(speaker.mFaction);
++                if (value.empty())
++                    return std::nullopt;
++                result += value;
++            }
++            return result;
++        }
++
++        /// The date reads "16 Last Seed (Day 1)", with the words in the game's language
++        void convertDate(const std::string& date, const Context& context, ESM::JournalEntry& out)
++        {
++            std::vector<int> numbers;
++            for (std::size_t i = 0; i < date.size(); ++i)
++            {
++                if (date[i] < '0' || date[i] > '9')
++                    continue;
++                int number = 0;
++                for (; i < date.size() && date[i] >= '0' && date[i] <= '9'; ++i)
++                    number = std::min(number * 10 + (date[i] - '0'), 1000000);
++                numbers.push_back(number);
++            }
++
++            out.mDayOfMonth = numbers.empty() ? context.mDay : numbers.front();
++            out.mDay = numbers.size() < 2 ? context.mDaysPassed : numbers.back();
++
++            // The number of days passed is enough to count back to the month
++            constexpr std::array<int, 12> daysInMonth{ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
++            int month = std::clamp(context.mMonth, 0, 11);
++            int day = context.mDay - std::clamp(context.mDaysPassed - out.mDay, 0, 1000000);
++            while (day < 1)
++            {
++                month = (month + 11) % 12;
++                day += daysInMonth[month];
++            }
++            out.mMonth = month;
++        }
++
++        void writeEntry(const ESM::JournalEntry& entry, ESM::ESMWriter& esm)
++        {
++            esm.startRecord(ESM::REC_JOUR);
++            entry.save(esm);
++            esm.endRecord(ESM::REC_JOUR);
++        }
++    }
++
++    void writeJournal(const Context& context, ESM::ESMWriter& esm)
++    {
++        // The journal has no word about which quest an entry belongs to, but the save lists the entries of each quest
++        // that have been written, and the data files have their text
++        struct QuestInfo
++        {
++            const SeenInfo* mSeen;
++            const BaseGame::Info* mBase;
++            std::string mText;
++            bool mUsed = false;
++        };
++        std::vector<QuestInfo> questInfos;
++        for (const SeenInfo& seen : context.mSeenInfos)
++        {
++            const BaseGame::Topic* topic = context.mBaseGame.findTopic(seen.mTopic);
++            if (topic == nullptr || topic->mType != ESM::Dialogue::Journal)
++                continue;
++            const auto info = topic->mInfos.find(seen.mInfo);
++            if (info != topic->mInfos.end())
++                questInfos.push_back(QuestInfo{ &seen, &info->second, cleanText(info->second.mText) });
++        }
++
++        std::vector<Entry> journal = splitJournal(context.mJournal);
++        std::vector<const QuestInfo*> order;
++        std::size_t unmatched = 0;
++        for (Entry& entry : journal)
++        {
++            const auto match = [&](const QuestInfo& info) { return !info.mUsed && matches(info.mText, entry.mText); };
++            auto it = std::find_if(questInfos.begin(), questInfos.end(), match);
++            if (it == questInfos.end())
++            {
++                ++unmatched;
++                continue;
++            }
++            it->mUsed = true;
++            entry.mInfo = it->mSeen;
++            order.push_back(&*it);
++        }
++
++        // Entries without text aren't in the journal, but can still end a quest. Their time isn't known.
++        std::vector<const QuestInfo*> history;
++        for (const QuestInfo& info : questInfos)
++            if (!info.mUsed)
++                history.push_back(&info);
++        history.insert(history.end(), order.begin(), order.end());
++
++        std::map<ESM::RefId, bool> finished;
++        for (const QuestInfo* info : history)
++        {
++            const ESM::RefId& quest = info->mSeen->mTopic;
++            if (info->mBase->mStatus == ESM::DialInfo::QS_Finished)
++                finished[quest] = true;
++            else if (info->mBase->mStatus == ESM::DialInfo::QS_Restart)
++            {
++                // Quests of the same name are one quest to the player
++                const std::string& name = context.mBaseGame.findTopic(quest)->mQuestName;
++                for (auto& [other, isFinished] : finished)
++                    if (other == quest
++                        || Misc::StringUtils::ciEqual(context.mBaseGame.findTopic(other)->mQuestName, name))
++                        isFinished = false;
++            }
++        }
++
++        for (const auto& [id, index] : context.mQuestIndices)
++        {
++            ESM::QuestState state;
++            state.mTopic = id;
++            state.mState = index;
++            const auto it = finished.find(id);
++            state.mFinished = it != finished.end() && it->second;
++            esm.startRecord(ESM::REC_QUES);
++            state.save(esm);
++            esm.endRecord(ESM::REC_QUES);
++        }
++
++        for (const QuestInfo& info : questInfos)
++        {
++            ESM::JournalEntry entry;
++            entry.mType = ESM::JournalEntry::Type_Quest;
++            entry.mTopic = info.mSeen->mTopic;
++            entry.mInfo = info.mSeen->mInfo;
++            entry.mText = info.mText;
++            for (const Entry& written : journal)
++                if (written.mInfo == info.mSeen)
++                    entry.mText = written.mText;
++            if (!entry.mText.empty())
++                writeEntry(entry, esm);
++        }
++
++        // OpenMW drops an entry that doesn't belong to any quest, so one that couldn't be matched goes under a quest
++        // that's there, without saying which entry of it
++        const auto anyQuest = std::find_if(context.mBaseGame.getTopics().begin(), context.mBaseGame.getTopics().end(),
++            [](const auto& topic) { return topic.second.mType == ESM::Dialogue::Journal; });
++        for (const Entry& written : journal)
++        {
++            if (written.mInfo == nullptr && anyQuest == context.mBaseGame.getTopics().end())
++                continue;
++            ESM::JournalEntry entry;
++            entry.mType = ESM::JournalEntry::Type_Journal;
++            entry.mTopic = written.mInfo == nullptr ? anyQuest->first : written.mInfo->mTopic;
++            if (written.mInfo != nullptr)
++                entry.mInfo = written.mInfo->mInfo;
++            entry.mText = written.mText;
++            convertDate(written.mDate, context, entry);
++            writeEntry(entry, esm);
++        }
++
++        std::size_t topics = 0;
++        std::size_t skippedTopics = 0;
++        for (const SeenInfo& seen : context.mSeenInfos)
++        {
++            const BaseGame::Topic* topic = context.mBaseGame.findTopic(seen.mTopic);
++            if (topic == nullptr || topic->mType != ESM::Dialogue::Topic)
++                continue;
++            const auto info = topic->mInfos.find(seen.mInfo);
++            const BaseGame::Actor* speaker = context.mBaseGame.findActor(ESM::RefId::stringRefId(seen.mActor));
++            std::optional<std::string> text;
++            if (info != topic->mInfos.end() && speaker != nullptr)
++                text = fillDefines(info->second.mText, context, *speaker);
++            if (!text)
++            {
++                ++skippedTopics;
++                continue;
++            }
++            ESM::JournalEntry entry;
++            entry.mType = ESM::JournalEntry::Type_Topic;
++            entry.mTopic = seen.mTopic;
++            entry.mInfo = seen.mInfo;
++            entry.mText = cleanText(*text);
++            entry.mActorName = speaker->mName;
++            writeEntry(entry, esm);
++            ++topics;
++        }
++
++        std::cout << "Journal: " << journal.size() << " entries (" << unmatched << " without their quest), "
++                  << context.mQuestIndices.size() << " quests, " << topics << " answers about topics (" << skippedTopics
++                  << " left out)" << std::endl;
++    }
++
++}
+diff --git a/apps/essimporter/convertjournal.hpp b/apps/essimporter/convertjournal.hpp
+new file mode 100644
+index 0000000..2bb491c
+--- /dev/null
++++ b/apps/essimporter/convertjournal.hpp
+@@ -0,0 +1,17 @@
++#ifndef OPENMW_ESSIMPORT_CONVERTJOURNAL_H
++#define OPENMW_ESSIMPORT_CONVERTJOURNAL_H
++
++namespace ESM
++{
++    class ESMWriter;
++}
++
++namespace ESSImport
++{
++    struct Context;
++
++    /// Writes the quests' states, the journal, and what people have said about each topic
++    void writeJournal(const Context& context, ESM::ESMWriter& esm);
++}
++
++#endif
+diff --git a/apps/essimporter/convertnpcc.cpp b/apps/essimporter/convertnpcc.cpp
+index f049edd..bb94927 100644
+--- a/apps/essimporter/convertnpcc.cpp
++++ b/apps/essimporter/convertnpcc.cpp
+@@ -5,11 +5,11 @@
+ namespace ESSImport
+ {
+ 
+-    void convertNPCC(const NPCC& npcc, ESM::NpcState& npcState)
++    void convertNPCC(const NPCC& npcc, ESM::NpcState& npcState, const BaseGame& baseGame)
+     {
+         npcState.mNpcStats.mDisposition = npcc.mNPDT.mDisposition;
+         npcState.mNpcStats.mReputation = npcc.mNPDT.mReputation;
+ 
+-        convertInventory(npcc.mInventory, npcState.mInventory);
++        convertInventory(npcc.mInventory, npcState.mInventory, baseGame);
+     }
+ }
+diff --git a/apps/essimporter/convertnpcc.hpp b/apps/essimporter/convertnpcc.hpp
+index f0c35b7..8296229 100644
+--- a/apps/essimporter/convertnpcc.hpp
++++ b/apps/essimporter/convertnpcc.hpp
+@@ -1,6 +1,7 @@
+ #ifndef OPENMW_ESSIMPORT_CONVERTNPCC_H
+ #define OPENMW_ESSIMPORT_CONVERTNPCC_H
+ 
++#include "basegame.hpp"
+ #include "importnpcc.hpp"
+ 
+ #include <components/esm3/npcstate.hpp>
+@@ -8,7 +9,7 @@
+ namespace ESSImport
+ {
+ 
+-    void convertNPCC(const NPCC& npcc, ESM::NpcState& npcState);
++    void convertNPCC(const NPCC& npcc, ESM::NpcState& npcState, const BaseGame& baseGame);
+ 
+ }
+ 
+diff --git a/apps/essimporter/importcellref.cpp b/apps/essimporter/importcellref.cpp
+index c49c876..e9eeae6 100644
+--- a/apps/essimporter/importcellref.cpp
++++ b/apps/essimporter/importcellref.cpp
+@@ -65,6 +65,13 @@ namespace ESSImport
+         bool isDeleted = false;
+         ESM::CellRef::loadData(esm, isDeleted);
+ 
++        // A lock that has been opened keeps its level, as a negative number. The key doesn't lock it again.
++        if (mLockLevel < 0)
++        {
++            mIsLocked = false;
++            mLockLevel = -mLockLevel;
++        }
++
+         mActorData.mHasACDT = esm.getOptionalComposite("ACDT", mActorData.mACDT);
+ 
+         mActorData.mHasACSC = esm.getOptionalComposite("ACSC", mActorData.mACSC);
+@@ -169,13 +176,6 @@ namespace ESSImport
+             esm.getHT(deleted);
+             mDeleted = ((deleted >> 24) & 0x2) != 0; // the other 3 bytes seem to be uninitialized garbage
+         }
+-
+-        if (esm.isNextSub("MVRF"))
+-        {
+-            esm.skipHSub();
+-            esm.getSubName();
+-            esm.skipHSub();
+-        }
+     }
+ 
+ }
+diff --git a/apps/essimporter/importcellref.hpp b/apps/essimporter/importcellref.hpp
+index dfc4471..6a55fef 100644
+--- a/apps/essimporter/importcellref.hpp
++++ b/apps/essimporter/importcellref.hpp
+@@ -27,6 +27,9 @@ namespace ESSImport
+ 
+         ActorData mActorData;
+ 
++        // where it is now, if that isn't the cell that it's listed in
++        ESM::RefId mMovedTo;
++
+         void load(ESM::ESMReader& esm);
+ 
+         ~CellRef() = default;
+diff --git a/apps/essimporter/importer.cpp b/apps/essimporter/importer.cpp
+index 9bcc446..4c894c3 100644
+--- a/apps/essimporter/importer.cpp
++++ b/apps/essimporter/importer.cpp
+@@ -1,5 +1,6 @@
+ #include "importer.hpp"
+ 
++#include <algorithm>
+ #include <filesystem>
+ #include <fstream>
+ #include <iomanip>
+@@ -30,6 +31,7 @@
+ #include "importercontext.hpp"
+ 
+ #include "converter.hpp"
++#include "startspells.hpp"
+ 
+ namespace
+ {
+@@ -88,10 +90,13 @@ namespace ESSImport
+ {
+ 
+     Importer::Importer(
+-        const std::filesystem::path& essfile, const std::filesystem::path& outfile, const std::string& encoding)
++        const std::filesystem::path& essfile, const std::filesystem::path& outfile, const std::string& encoding,
++        const std::vector<std::filesystem::path>& contentFiles, const std::string& label)
+         : mEssFile(essfile)
+         , mOutFile(outfile)
+         , mEncoding(encoding)
++        , mContentFiles(contentFiles)
++        , mLabel(label)
+     {
+     }
+ 
+@@ -264,6 +269,9 @@ namespace ESSImport
+ 
+         Context context;
+ 
++        for (const std::filesystem::path& file : mContentFiles)
++            context.mBaseGame.load(file, encoder);
++
+         const ESM::Header& header = esm.getHeader();
+         context.mPlayerCellName = header.mGameData.mCurrentCell.toString();
+ 
+@@ -295,7 +303,7 @@ namespace ESSImport
+         converters[ESM::REC_SPEL] = std::make_unique<DefaultConverter<ESM::Spell>>();
+         converters[ESM::REC_ARMO] = std::make_unique<DefaultConverter<ESM::Armor>>();
+         converters[ESM::REC_WEAP] = std::make_unique<DefaultConverter<ESM::Weapon>>();
+-        converters[ESM::REC_CLOT] = std::make_unique<DefaultConverter<ESM::Clothing>>();
++        converters[ESM::REC_CLOT] = std::make_unique<ConvertCLOT>();
+         converters[ESM::REC_ENCH] = std::make_unique<DefaultConverter<ESM::Enchantment>>();
+         converters[ESM::REC_WEAP] = std::make_unique<DefaultConverter<ESM::Weapon>>();
+         converters[ESM::REC_LEVC] = std::make_unique<DefaultConverter<ESM::CreatureLevList>>();
+@@ -331,6 +339,12 @@ namespace ESSImport
+             if (it != converters.end())
+             {
+                 it->second->read(esm);
++                while (esm.hasMoreSubs())
++                {
++                    esm.getSubName();
++                    std::cerr << "Warning: Skipped " << n.toString() << "." << esm.retSubName().toString() << std::endl;
++                    esm.skipHSub();
++                }
+             }
+             else
+             {
+@@ -346,11 +360,17 @@ namespace ESSImport
+             }
+         }
+ 
++        std::vector<ESM::RefId>& spells = context.mPlayer.mObject.mCreatureStats.mSpells.mSpells;
++        for (const ESM::RefId& id : getStartSpells(context.mBaseGame, context.mPlayerBase, context.mPlayer.mBirthsign))
++            if (std::find(spells.begin(), spells.end(), id) == spells.end())
++                spells.push_back(id);
++
+         ESM::ESMWriter writer;
+ 
+         writer.setFormatVersion(ESM::CurrentSaveGameFormatVersion);
+ 
+         std::ofstream stream(mOutFile, std::ios::out | std::ios::binary);
++        stream.exceptions(std::ios::failbit | std::ios::badbit);
+         // all unused
+         writer.setVersion(0);
+         writer.setType(0);
+@@ -368,19 +388,22 @@ namespace ESSImport
+         {
+             profile.mContentFiles.push_back(master.name);
+         }
+-        profile.mDescription = esm.getDesc();
++        profile.mDescription = mLabel + esm.getDesc();
+         profile.mInGameTime.mDay = context.mDay;
+         profile.mInGameTime.mGameHour = context.mHour;
+         profile.mInGameTime.mMonth = context.mMonth;
+         profile.mInGameTime.mYear = context.mYear;
+         profile.mTimePlayed = 0;
++        profile.mCurrentDay = context.mDaysPassed;
++        profile.mCurrentHealth = context.mPlayer.mObject.mCreatureStats.mDynamic[0].mCurrent;
++        profile.mMaximumHealth = context.mPlayer.mObject.mCreatureStats.mDynamic[0].mBase;
+         profile.mPlayerCellName = context.mPlayerCellName;
+         if (context.mPlayerBase.mClass == "NEWCLASSID_CHARGEN")
+             profile.mPlayerClassName = context.mCustomPlayerClassName;
+         else
+             profile.mPlayerClassId = context.mPlayerBase.mClass;
+         profile.mPlayerLevel = context.mPlayerBase.mNpdt.mLevel;
+-        profile.mPlayerName = header.mGameData.mPlayerName.toString();
++        profile.mPlayerName = mLabel + header.mGameData.mPlayerName.toString();
+ 
+         writeScreenshot(header, profile);
+ 
+diff --git a/apps/essimporter/importer.hpp b/apps/essimporter/importer.hpp
+index fba1992..b095f6c 100644
+--- a/apps/essimporter/importer.hpp
++++ b/apps/essimporter/importer.hpp
+@@ -2,6 +2,8 @@
+ #define OPENMW_ESSIMPORTER_IMPORTER_H
+ 
+ #include <filesystem>
++#include <string>
++#include <vector>
+ 
+ namespace ESSImport
+ {
+@@ -10,7 +12,8 @@ namespace ESSImport
+     {
+     public:
+         Importer(
+-            const std::filesystem::path& essfile, const std::filesystem::path& outfile, const std::string& encoding);
++            const std::filesystem::path& essfile, const std::filesystem::path& outfile, const std::string& encoding,
++            const std::vector<std::filesystem::path>& contentFiles = {}, const std::string& label = {});
+ 
+         void run();
+ 
+@@ -20,6 +23,8 @@ namespace ESSImport
+         std::filesystem::path mEssFile;
+         std::filesystem::path mOutFile;
+         std::string mEncoding;
++        std::vector<std::filesystem::path> mContentFiles;
++        std::string mLabel;
+     };
+ 
+ }
+diff --git a/apps/essimporter/importercontext.hpp b/apps/essimporter/importercontext.hpp
+index ac54b7d..e6d457b 100644
+--- a/apps/essimporter/importercontext.hpp
++++ b/apps/essimporter/importercontext.hpp
+@@ -1,6 +1,8 @@
+ #ifndef OPENMW_ESSIMPORT_CONTEXT_H
+ #define OPENMW_ESSIMPORT_CONTEXT_H
+ 
++#include <algorithm>
++#include <iterator>
+ #include <map>
+ 
+ #include <components/esm3/controlsstate.hpp>
+@@ -11,6 +13,7 @@
+ #include <components/esm3/loadnpc.hpp>
+ #include <components/esm3/player.hpp>
+ 
++#include "basegame.hpp"
+ #include "importcntc.hpp"
+ #include "importcrec.hpp"
+ #include "importnpcc.hpp"
+@@ -19,8 +22,25 @@
+ namespace ESSImport
+ {
+ 
++    /// A line of dialogue or an entry of a quest that the player has seen
++    struct SeenInfo
++    {
++        ESM::RefId mTopic;
++        ESM::RefId mInfo;
++        std::string mActor;
++    };
++
+     struct Context
+     {
++        // what the data files say about things that the save only refers to
++        BaseGame mBaseGame;
++
++        // the entire journal, in HTML
++        std::string mJournal;
++        ESM::RefId mCurrentTopic;
++        std::vector<SeenInfo> mSeenInfos;
++        std::map<ESM::RefId, int> mQuestIndices;
++
+         // set from the TES3 header
+         std::string mPlayerCellName;
+ 
+@@ -38,6 +58,7 @@ namespace ESSImport
+         ESM::GlobalMap mGlobalMapState;
+ 
+         int mDay, mMonth, mYear;
++        int mDaysPassed;
+         float mHour;
+ 
+         // key <refIndex, refId>
+@@ -57,6 +78,7 @@ namespace ESSImport
+             : mDay(0)
+             , mMonth(0)
+             , mYear(0)
++            , mDaysPassed(0)
+             , mHour(0.f)
+         {
+             mPlayer.mCellId = ESM::RefId::esm3ExteriorCell(0, 0);
+@@ -66,6 +88,9 @@ namespace ESSImport
+             mPlayer.mCurrentCrimeId = -1; // TODO
+             mPlayer.mPaidCrimeId = -1;
+             mPlayer.mObject.blank();
++            mPlayer.mObject.mCreatureStats.mTimeOfDeath = ESM::TimeStamp{ 0, 0 };
++            std::fill(std::begin(mPlayer.mSaveAttributes), std::end(mPlayer.mSaveAttributes), 0.f);
++            std::fill(std::begin(mPlayer.mSaveSkills), std::end(mPlayer.mSaveSkills), 0.f);
+             mPlayer.mObject.mEnabled = true;
+             mPlayer.mObject.mRef.mRefID = ESM::RefId::stringRefId("player"); // REFR.mRefID would be PlayerSaveGame
+             generateRefNum(mPlayer.mObject.mRef.mRefNum);
+diff --git a/apps/essimporter/importinventory.cpp b/apps/essimporter/importinventory.cpp
+index c28c28c..69759d2 100644
+--- a/apps/essimporter/importinventory.cpp
++++ b/apps/essimporter/importinventory.cpp
+@@ -1,6 +1,9 @@
+ #include "importinventory.hpp"
+ 
++#include <algorithm>
++#include <cstdlib>
+ #include <stdexcept>
++#include <utility>
+ 
+ #include <components/esm3/esmreader.hpp>
+ 
+@@ -9,18 +12,24 @@ namespace ESSImport
+ 
+     void Inventory::load(ESM::ESMReader& esm)
+     {
++        // The equipped items refer to the NPCO list, and one of those can be several of ours
++        std::vector<std::pair<std::size_t, std::size_t>> stacks;
++
+         while (esm.isNextSub("NPCO"))
+         {
++            const std::size_t first = mItems.size();
+             ContItem contItem;
+             esm.getHT(contItem.mCount, contItem.mItem.mData);
+ 
+             InventoryItem item;
++            item.blank();
+             item.mId = contItem.mItem.toString();
+             item.mCount = contItem.mCount;
+             item.mRelativeEquipmentSlot = -1;
+             item.mLockLevel = 0;
+             item.mChargeIntRemainder = 0;
+ 
++            const InventoryItem unread = item;
+             unsigned int itemCount = std::abs(item.mCount);
+             bool separateStacks = false;
+             for (unsigned int i = 0; i < itemCount; ++i)
+@@ -31,6 +40,7 @@ namespace ESSImport
+                     uint32_t idx;
+                     esm.getHT(idx);
+                     separateStacks = true;
++                    item = unread;
+                     item.mCount = 1;
+                 }
+ 
+@@ -50,20 +60,17 @@ namespace ESSImport
+ 
+             if (!separateStacks)
+                 mItems.push_back(std::move(item));
++            stacks.emplace_back(first, mItems.size());
+         }
+ 
+         // equipped items
+         while (esm.isNextSub("WIDX"))
+         {
+-            // note: same item can be equipped 2 items (e.g. 2 rings)
+-            // and will be *stacked* in the NPCO list, unlike openmw!
+-            // this is currently not handled properly.
+-
+             esm.getSubHeader();
+             int32_t itemIndex; // index of the item in the NPCO list
+             esm.getT(itemIndex);
+ 
+-            if (itemIndex < 0 || itemIndex >= int(mItems.size()))
++            if (itemIndex < 0 || itemIndex >= int(stacks.size()))
+                 esm.fail("equipment item index out of range");
+ 
+             // appears to be a relative index for only the *possible* slots this item can be equipped in,
+@@ -71,7 +78,25 @@ namespace ESSImport
+             int32_t slotIndex;
+             esm.getT(slotIndex);
+ 
+-            mItems[itemIndex].mRelativeEquipmentSlot = slotIndex;
++            const auto begin = mItems.begin() + stacks[itemIndex].first;
++            const auto end = mItems.begin() + stacks[itemIndex].second;
++            const auto unused
++                = std::find_if(begin, end, [](const auto& item) { return item.mRelativeEquipmentSlot == -1; });
++            if (unused != end)
++            {
++                unused->mRelativeEquipmentSlot = slotIndex;
++                continue;
++            }
++
++            // The same item can be equipped twice (e.g. 2 rings), and is one stack in the save, unlike in OpenMW
++            const auto stacked = std::find_if(begin, end, [](const auto& item) { return std::abs(item.mCount) > 1; });
++            if (stacked == end)
++                continue;
++            InventoryItem second = *stacked;
++            second.mCount = stacked->mCount > 0 ? 1 : -1;
++            second.mRelativeEquipmentSlot = slotIndex;
++            stacked->mCount -= second.mCount;
++            mItems.push_back(std::move(second));
+         }
+     }
+ 
+diff --git a/apps/essimporter/importklst.cpp b/apps/essimporter/importklst.cpp
+index 9c0fcde..12721f8 100644
+--- a/apps/essimporter/importklst.cpp
++++ b/apps/essimporter/importklst.cpp
+@@ -16,7 +16,7 @@ namespace ESSImport
+         }
+ 
+         mWerewolfKills = 0;
+-        esm.getHNOT(mWerewolfKills, "VTNI");
++        esm.getHNOT(mWerewolfKills, "INTV");
+     }
+ 
+ }
+diff --git a/apps/essimporter/main.cpp b/apps/essimporter/main.cpp
+index da3fac5..e6f2b02 100644
+--- a/apps/essimporter/main.cpp
++++ b/apps/essimporter/main.cpp
+@@ -3,8 +3,11 @@
+ 
+ #include <boost/program_options.hpp>
+ 
++#include <components/files/collections.hpp>
+ #include <components/files/configurationmanager.hpp>
+ 
++#include <components/esm3/esmreader.hpp>
++
+ #include "importer.hpp"
+ 
+ namespace bpo = boost::program_options;
+@@ -23,6 +26,15 @@ Allowed options)");
+         addOption("compare,c", "compare two .ess files");
+         addOption("encoding", boost::program_options::value<std::string>()->default_value("win1252"),
+             "encoding of the save file");
++        addOption("label", bpo::value<std::string>()->default_value(""),
++            "text to show in the load menu before the names of the character and the save");
++        addOption("data",
++            bpo::value<Files::MaybeQuotedPathContainer>()
++                ->default_value(Files::MaybeQuotedPathContainer(), "data")
++                ->multitoken()
++                ->composing(),
++            "data directories, read from openmw.cfg. The journal's entries, and the levels and habits of the people and "
++            "creatures around the player, come from the data files that the save was made with.");
+         positionalDesc.add("mwsave", 1).add("output", 1);
+         Files::ConfigurationManager::addCommonOptions(desc);
+ 
+@@ -48,7 +60,20 @@ Allowed options)");
+         const auto& outputFile = variables["output"].as<Files::MaybeQuotedPath>();
+         std::string encoding = variables["encoding"].as<std::string>();
+ 
+-        ESSImport::Importer importer(essFile, outputFile, encoding);
++        std::vector<std::filesystem::path> contentFiles;
++        if (!variables.count("compare"))
++        {
++            Files::PathContainer dataDirs(asPathContainer(variables["data"].as<Files::MaybeQuotedPathContainer>()));
++            cfgManager.filterOutNonExistingPaths(dataDirs);
++            const Files::Collections collections(dataDirs);
++            ESM::ESMReader esm;
++            esm.open(essFile);
++            for (const auto& master : esm.getGameFiles())
++                contentFiles.push_back(collections.getPath(master.name));
++        }
++
++        ESSImport::Importer importer(
++            essFile, outputFile, encoding, contentFiles, variables["label"].as<std::string>());
+ 
+         if (variables.count("compare"))
+             importer.compare();
+diff --git a/apps/essimporter/startspells.cpp b/apps/essimporter/startspells.cpp
+new file mode 100644
+index 0000000..2eb395d
+--- /dev/null
++++ b/apps/essimporter/startspells.cpp
+@@ -0,0 +1,104 @@
++#include "startspells.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++
++#include <components/esm3/loadmgef.hpp>
++#include <components/esm3/loadnpc.hpp>
++#include <components/esm3/loadspel.hpp>
++
++#include "basegame.hpp"
++
++namespace ESSImport
++{
++    namespace
++    {
++        /// \note For the cast chance the original counts a second more, and an area of at least 1
++        float getEffectCost(
++            const BaseGame& baseGame, const ESM::ENAMstruct& effect, const ESM::MagicEffect& magicEffect, bool forChance)
++        {
++            const int flags = magicEffect.mData.mFlags;
++            const bool hasMagnitude = !(flags & ESM::MagicEffect::NoMagnitude);
++            const int minMagnitude = hasMagnitude ? std::max(1, int(effect.mMagnMin)) : 1;
++            const int maxMagnitude = hasMagnitude ? std::max(1, int(effect.mMagnMax)) : 1;
++            int duration = forChance ? 0 : 1;
++            if (!(flags & ESM::MagicEffect::NoDuration))
++                duration = effect.mDuration;
++            if (!(flags & ESM::MagicEffect::AppliedOnce))
++                duration = std::max(1, duration);
++            const int area = forChance ? std::max(1, int(effect.mArea)) : effect.mArea;
++
++            float cost = 0.05f * (minMagnitude + maxMagnitude) * magicEffect.mData.mBaseCost;
++            cost *= forChance ? duration + 1 : duration;
++            cost += 0.05f * area * magicEffect.mData.mBaseCost;
++            cost *= baseGame.getSetting("fEffectCostMult", 0.5f);
++            return effect.mRange == ESM::RT_Target ? cost * 1.5f : cost;
++        }
++
++        /// The same rules as autoCalcPlayerSpells in the engine, which runs when a character is made. That one also
++        /// stops at iAutoPCSpellMax, which is more than there are.
++        bool isStartSpell(const BaseGame& baseGame, const ESM::Spell& spell, const ESM::NPC& player)
++        {
++            const auto& attributes = player.mNpdt.mAttributes;
++            const auto& skills = player.mNpdt.mSkills;
++            const float minimum = baseGame.getSetting("iAutoSpellAttSkillMin", 70);
++
++            float cost = 0;
++            float weakest = std::numeric_limits<float>::max();
++            float skillTerm = 0;
++            for (const ESM::IndexedENAMstruct& effect : spell.mEffects.mList)
++            {
++                const ESM::MagicEffect* magicEffect = baseGame.findMagicEffect(effect.mData.mEffectID);
++                if (magicEffect == nullptr)
++                    return false;
++
++                if (magicEffect->mData.mFlags & ESM::MagicEffect::TargetSkill)
++                {
++                    const int skill = ESM::Skill::refIdToIndex(effect.mData.mSkill);
++                    if (skill < 0 || skills[skill] < minimum)
++                        return false;
++                }
++                if (magicEffect->mData.mFlags & ESM::MagicEffect::TargetAttribute)
++                {
++                    const int attribute = ESM::Attribute::refIdToIndex(effect.mData.mAttribute);
++                    if (attribute < 0 || attributes[attribute] < minimum)
++                        return false;
++                }
++
++                cost += getEffectCost(baseGame, effect.mData, *magicEffect, false);
++                const int school = ESM::Skill::refIdToIndex(magicEffect->mData.mSchool);
++                const float term = school < 0 ? 0.f : 2.f * skills[school];
++                const float chance = term - getEffectCost(baseGame, effect.mData, *magicEffect, true);
++                if (chance < weakest)
++                {
++                    weakest = chance;
++                    skillTerm = term;
++                }
++            }
++
++            const int spellCost
++                = spell.mData.mFlags & ESM::Spell::F_Autocalc ? int(std::round(cost)) : spell.mData.mCost;
++            const int intelligence = attributes[ESM::Attribute::refIdToIndex(ESM::Attribute::Intelligence)];
++            if (baseGame.getSetting("fPCbaseMagickaMult", 1.f) * intelligence < spellCost)
++                return false;
++            if (spell.mData.mFlags & ESM::Spell::F_Always)
++                return true;
++            const float chance = skillTerm - spellCost
++                + 0.2f * attributes[ESM::Attribute::refIdToIndex(ESM::Attribute::Willpower)]
++                + 0.1f * attributes[ESM::Attribute::refIdToIndex(ESM::Attribute::Luck)];
++            return chance >= baseGame.getSetting("fAutoPCSpellChance", 95.f);
++        }
++    }
++
++    std::vector<ESM::RefId> getStartSpells(const BaseGame& baseGame, const ESM::NPC& player, const ESM::RefId& birthsign)
++    {
++        std::vector<ESM::RefId> result = baseGame.getPowers(player.mRace);
++        const std::vector<ESM::RefId> signPowers = baseGame.getPowers(birthsign);
++        result.insert(result.end(), signPowers.begin(), signPowers.end());
++        for (const auto& [id, spell] : baseGame.getStartSpells())
++            if (isStartSpell(baseGame, spell, player))
++                result.push_back(id);
++        return result;
++    }
++}
+diff --git a/apps/essimporter/startspells.hpp b/apps/essimporter/startspells.hpp
+new file mode 100644
+index 0000000..8e370a3
+--- /dev/null
++++ b/apps/essimporter/startspells.hpp
+@@ -0,0 +1,22 @@
++#ifndef OPENMW_ESSIMPORT_STARTSPELLS_H
++#define OPENMW_ESSIMPORT_STARTSPELLS_H
++
++#include <vector>
++
++#include <components/esm/refid.hpp>
++
++namespace ESM
++{
++    struct NPC;
++}
++
++namespace ESSImport
++{
++    class BaseGame;
++
++    /// What the player knows without having learned it: the save leaves out what comes with the race, the birthsign and
++    /// the skills that the character started with.
++    std::vector<ESM::RefId> getStartSpells(const BaseGame& baseGame, const ESM::NPC& player, const ESM::RefId& birthsign);
++}
++
++#endif
+diff --git a/apps/openmw/mwclass/npc.cpp b/apps/openmw/mwclass/npc.cpp
+index 6893b77..0374b5a 100644
+--- a/apps/openmw/mwclass/npc.cpp
++++ b/apps/openmw/mwclass/npc.cpp
+@@ -1312,7 +1312,7 @@ namespace MWClass
+ 
+         if (!ptr.getRefData().getCustomData())
+         {
+-            if (npcState.mCreatureStats.mMissingACDT)
++            if (npcState.mCreatureStats.mMissingACDT || npcState.mCreatureStats.mMissingSpells)
+                 ensureCustomData(ptr);
+             else
+             {
+@@ -1329,7 +1329,9 @@ namespace MWClass
+         customData.mInventoryStore.readState(npcState.mInventory);
+         customData.mNpcStats.readState(npcState.mNpcStats);
+         bool spellsInitialised = customData.mNpcStats.getSpells().setSpells(ptr.get<ESM::NPC>()->mBase->mId);
+-        if (spellsInitialised)
++        // An imported save doesn't have the powers of the race and the spells that go with the skills. Those are there
++        // already then.
++        if (spellsInitialised && !npcState.mCreatureStats.mMissingSpells)
+             customData.mNpcStats.getSpells().clear();
+         customData.mNpcStats.readState(npcState.mCreatureStats);
+     }
+diff --git a/apps/openmw/mwmechanics/creaturestats.cpp b/apps/openmw/mwmechanics/creaturestats.cpp
+index 3531b7f..b0fbc10 100644
+--- a/apps/openmw/mwmechanics/creaturestats.cpp
++++ b/apps/openmw/mwmechanics/creaturestats.cpp
+@@ -554,6 +554,7 @@ namespace MWMechanics
+             mAiSettings[i].writeState(state.mAiSettings[i]);
+ 
+         state.mMissingACDT = false;
++        state.mMissingSpells = false;
+     }
+ 
+     void CreatureStats::readState(const ESM::CreatureStats& state)
+diff --git a/components/esm3/creaturestats.cpp b/components/esm3/creaturestats.cpp
+index 73a4660..521601e 100644
+--- a/components/esm3/creaturestats.cpp
++++ b/components/esm3/creaturestats.cpp
+@@ -180,6 +180,8 @@ namespace ESM
+             mMissingACDT = false;
+             esm.getHNOT(mMissingACDT, "NOAC");
+         }
++        mMissingSpells = false;
++        esm.getHNOT(mMissingSpells, "NOSP");
+     }
+ 
+     void CreatureStats::save(ESMWriter& esm) const
+@@ -270,6 +272,8 @@ namespace ESM
+         }
+         if (mMissingACDT)
+             esm.writeHNT("NOAC", mMissingACDT);
++        if (mMissingSpells)
++            esm.writeHNT("NOSP", mMissingSpells);
+     }
+ 
+     void CreatureStats::blank()
+@@ -299,6 +303,7 @@ namespace ESM
+         mLevel = 1;
+         mCorprusSpells.clear();
+         mMissingACDT = false;
++        mMissingSpells = false;
+     }
+ 
+ }
+diff --git a/components/esm3/creaturestats.hpp b/components/esm3/creaturestats.hpp
+index 058c402..3459fb3 100644
+--- a/components/esm3/creaturestats.hpp
++++ b/components/esm3/creaturestats.hpp
+@@ -88,6 +88,7 @@ namespace ESM
+         TimeStamp mTimeOfDeath;
+         int32_t mLevel;
+         bool mMissingACDT;
++        bool mMissingSpells; // only the ones from the actor's own record are known
+ 
+         std::map<ESM::RefId, CorprusStats> mCorprusSpells;
+         SpellState mSpells;

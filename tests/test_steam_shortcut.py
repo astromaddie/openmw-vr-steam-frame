@@ -61,7 +61,7 @@ class InstallerTests(unittest.TestCase):
         (self.release / 'steam').mkdir()
         shutil.copy(RELEASE / 'install-openmw.sh', self.release)
         shutil.copy(RELEASE / 'steam_shortcut.py', self.release / 'steam')
-        for name in ('openmw_vr', 'openmw', 'openmw-iniimporter', 'setup.sh'):
+        for name in ('openmw_vr', 'openmw', 'openmw-iniimporter', 'openmw-essimporter', 'setup.sh'):
             (self.release / 'app' / name).write_text('#!/bin/sh\n')
             (self.release / 'app' / name).chmod(0o755)
         (self.release / 'app/frame_setup.py').write_text(SETUP)

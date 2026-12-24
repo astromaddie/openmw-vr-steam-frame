@@ -5,7 +5,7 @@
 #
 # Writes OUT_DIR/OpenMWFrame-v<VERSION>-SteamFrame-install.zip, OUT_DIR/OpenMWFrame-v<VERSION>-source.tar.xz
 # (the engine source archive that package.sh left beside the package) and OUT_DIR/SHA256SUMS.
-# The repo's current scripts/setup.sh and scripts/frame_setup.py replace the package's copies
+# The repo's current scripts/setup.sh, frame_setup.py and steam_saves.py replace the package's copies
 # (they're Python and shell only) and the package's own SHA256SUMS is rewritten to match.
 # Refuses anything that looks like Morrowind game data or a save.
 set -euo pipefail
@@ -18,7 +18,7 @@ mkdir -p "$work/$top/app" "$work/$top/steam" "$out"; out="$(cd "$out" && pwd)"
 src="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
 tar -xf "$src" -C "$work/$top/app" --strip-components=1
 [[ -x "$work/$top/app/openmw_vr" ]] || { echo "no openmw_vr in the package" >&2; exit 1; }
-cp "$repo/scripts/setup.sh" "$repo/scripts/frame_setup.py" "$work/$top/app/"
+cp "$repo/scripts/setup.sh" "$repo/scripts/frame_setup.py" "$repo/scripts/steam_saves.py" "$work/$top/app/"
 chmod +x "$work/$top/app/setup.sh"
 python3 - "$work/$top/app" <<'PY'
 import hashlib, sys
@@ -41,6 +41,10 @@ and saves in ~/.config/openmw-frame and ~/.local/share/openmw-frame.
 You need your own copy of Morrowind. Install it from Steam (app 22320) and it's found by
 itself, or pass --morrowind-dir /path/to/Morrowind. Tribunal and Bloodmoon are used when
 they're there. No game data is in this download.
+
+Saves from the original Morrowind show up in the load menu by themselves, marked "Steam:".
+If you've been playing on a PC, start the original on the Frame once first, because Steam
+only brings cloud saves down then.
 
 ./install-openmw.sh --help lists the options. Run it again to upgrade: your settings,
 saves and library entry stay. ./install-openmw.sh --uninstall removes the library entry and

@@ -24,6 +24,7 @@ native Options window, without pretending unsupported features exist.
 | HUD location | Existing `SpacesGroup.HUDSpace` subscription |
 | Menu/HUD scale | Persistent `SettingsFrameVR.menu_scale` / `hud_scale`; existing VR layer pixels-per-metre configuration, bounded 0.7–1.5 |
 | Menu distance | `SettingsFrameVR.menu_distance`, bounded 0.6–2m; existing `DefaultWindow` derived-space offset; preserves X/Z and rotation |
+| Copy Steam Saves | `[VR] copy steam saves` (default true); the launcher's `steam_saves.py` reads it from settings.cfg before the game starts, see [SAVES.md](SAVES.md) |
 | Recenter/calibrate | Existing `_recenterXY` / `_recenterZ` reference-space path |
 | Profile | Persistent `SettingsFrameVR.defaults_profile`: `standard` or `frame_personal` |
 

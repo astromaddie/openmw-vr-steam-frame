@@ -27,7 +27,7 @@ def bundle(package):
     licenses = package / 'licenses/system-libraries'
     licenses.mkdir(parents=True, exist_ok=True)
     entries = {}
-    queue = [package / name for name in ('openmw_vr', 'openmw', 'openmw-iniimporter')]
+    queue = [package / name for name in ('openmw_vr', 'openmw', 'openmw-iniimporter', 'openmw-essimporter')]
     while queue:
         for name, source in dependencies(queue.pop()):
             if name in entries or SYSTEM.match(name):

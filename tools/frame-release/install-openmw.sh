@@ -136,7 +136,8 @@ cp -a "$here/app/." "$install_dir/"
 rm -rf "$install_dir/steam"
 mkdir -p "$install_dir/steam"
 cp "$here/steam/steam_shortcut.py" "$install_dir/steam/"
-chmod +x "$install_dir/openmw_vr" "$install_dir/openmw" "$install_dir/openmw-iniimporter" "$install_dir/setup.sh"
+chmod +x "$install_dir/openmw_vr" "$install_dir/openmw" "$install_dir/openmw-iniimporter" \
+    "$install_dir/openmw-essimporter" "$install_dir/setup.sh"
 
 # ---- profile, Morrowind data, launcher ---------------------------------------------
 args=("$install_dir" --no-steam --profile "$profile")

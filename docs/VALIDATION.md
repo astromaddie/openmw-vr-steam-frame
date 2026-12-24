@@ -302,3 +302,23 @@ in [PERFORMANCE.md](PERFORMANCE.md).
 - `tests/test_steam_shortcut.py` runs the release installer in a throwaway home with Steam stubbed out. It
   covers entries made by `setup.sh` and by the first release, a fresh install and a second run, artwork and
   launch options, another program with the same name, two accounts and uninstalling.
+
+### 2026-12-24 saves from the original
+
+I took copies of three saves from the Steam game, two indoors and one outdoors. This ran on a PC, in the flat
+x86-64 build of the same source.
+
+- The converter as OpenMW ships it stopped on two of the three, at the kill count, and left out the journal.
+  All three convert now, in under a second each, and give the same bytes each time.
+- For each save a script printed the state right after loading, saved, loaded that save, visited Seyda Neen,
+  Nerano Manor and Nalcarya's shop, and went back. Position, time, stats, skills, spells, items, worn items,
+  quests, journal, topics and factions match the original's records and stay the same through that.
+- What's in every container and on every person that the script saw and the save knows about is the same as in
+  the original: 28 of them for one save and 15 for another. Unlocked chests are unlocked.
+- A copy of a save with a follower and two worn rings in it: he comes to the player, and both rings are on.
+  A copy with a high elf mage in it starts with 150 magicka and her seven starting spells.
+- The explored part of the outdoor map lines up with where the engine itself clears it.
+- Cut-off files, files that aren't saves, and a save with a plugin that isn't there: the game starts, and the log
+  says why each one stayed out. A scrambled one that can still be converted loads.
+- The originals' bytes and dates don't change. With nothing new to copy, the script takes 0.13 seconds.
+- `tests/test_steam_saves.py` covers deleted, changed and overwritten copies, time limits and the setting.

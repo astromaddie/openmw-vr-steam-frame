@@ -170,7 +170,11 @@ def install(build, data, home, add_to_steam=True, saves=None, profile='openmw-fr
                        + '    export LD_PRELOAD=' + shlex.quote(str(shim)) + '"${LD_PRELOAD:+:$LD_PRELOAD}"\nfi\n')
     command = [str(build / 'openmw_vr'), '--replace', 'config', '--config', str(config),
                '--user-data', str(userdata), '--resources', str(build / 'resources')]
+    # The original's saves. Whatever happens to it, the game starts after it.
+    saves_command = ['timeout', '-k', '2', '60', 'python3', '-B', str(build / 'steam_saves.py'), '--build', str(build),
+                     '--config', str(config), '--user-data', str(userdata)]
     atomic_write(launcher, '#!/bin/sh\nset -eu\ncd ' + shlex.quote(str(build)) + '\n'
+                 + shlex.join(saves_command) + ' </dev/null || true\n'
                  + 'export OPENMW_DISABLE_CRASH_CATCHER=1\n'
                  + 'export LD_LIBRARY_PATH=' + shlex.quote(str(build / 'lib')) + ':"${LD_LIBRARY_PATH:-}"\n'
                  # Turnip picks tiled or direct rendering for each pass from times it measures.

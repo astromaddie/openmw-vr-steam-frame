@@ -1,0 +1,70 @@
+Add "Copy Steam Saves" to VR Settings, under HUD & Menus.
+
+The engine only keeps the setting. The launcher's steam_saves.py reads it before the game starts.
+
+diff --git a/apps/openmw/mwlua/vrbindings.cpp b/apps/openmw/mwlua/vrbindings.cpp
+index 6648a75..e075d7d 100644
+--- a/apps/openmw/mwlua/vrbindings.cpp
++++ b/apps/openmw/mwlua/vrbindings.cpp
+@@ -183,6 +183,7 @@ namespace MWLua
+             if (key == "left handed mode") return Settings::vr().mLeftHandedMode ? 1.0 : 0.0;
+             if (key == "hand directed movement") return Settings::vr().mHandDirectedMovement ? 1.0 : 0.0;
+             if (key == "show 3D crosshairs") return Settings::vr().mShow3DCrosshairs ? 1.0 : 0.0;
++            if (key == "copy steam saves") return Settings::vr().mCopySteamSaves ? 1.0 : 0.0;
+             throw std::invalid_argument("Unknown Frame VR setting");
+         };
+         api["_frameSettingSet"] = [](const std::string& key, double value) {
+@@ -198,6 +199,7 @@ namespace MWLua
+             }
+             else if (key == "hand directed movement") Settings::vr().mHandDirectedMovement.set(value != 0);
+             else if (key == "show 3D crosshairs") Settings::vr().mShow3DCrosshairs.set(value != 0);
++            else if (key == "copy steam saves") Settings::vr().mCopySteamSaves.set(value != 0);
+             else throw std::invalid_argument("Unknown Frame VR setting");
+             MWBase::Environment::get().getWorld()->processChangedSettings({ { "VR", key } });
+         };
+diff --git a/components/settings/categories/vr.hpp b/components/settings/categories/vr.hpp
+index b0b9c5d..1db1ce2 100644
+--- a/components/settings/categories/vr.hpp
++++ b/components/settings/categories/vr.hpp
+@@ -41,6 +41,7 @@ namespace Settings
+         SettingValue<float> mHandsOffsetZ{ mIndex, "VR", "hands offset z" };
+         SettingValue<bool> mLeftHandedMode{ mIndex, "VR", "left handed mode" };
+         SettingValue<bool> mShow3DCrosshairs{ mIndex, "VR", "show 3D crosshairs" };
++        SettingValue<bool> mCopySteamSaves{ mIndex, "VR", "copy steam saves" };
+         SettingValue<bool> mUseXrLayerForHuds{ mIndex, "VR", "use xr layer for huds" };
+     };
+     struct VRDebugCategory : WithIndex
+diff --git a/files/data/scripts/omw/vr/ui/framesettings.lua b/files/data/scripts/omw/vr/ui/framesettings.lua
+index 3dc2b95..d0c5c46 100644
+--- a/files/data/scripts/omw/vr/ui/framesettings.lua
++++ b/files/data/scripts/omw/vr/ui/framesettings.lua
+@@ -40,6 +40,7 @@ local function defaults()
+         prefs:set('hud_scale', 1)
+         prefs:set('menu_distance', 1)
+         spaces:set('HUDSpace', 'LeftWristTop')
++        vr._frameSettingSet('copy steam saves', 1)
+     elseif activeTab == 5 then
+         vr._frameSettingSet('show 3D crosshairs', 1)
+         controls:set('PhysicalSneak', false)
+@@ -144,6 +145,7 @@ rebuild=function()
+             for n,p in ipairs(positions) do if p==current then index=n%#positions+1 end end
+             set(spaces,'HUDSpace',positions[index])
+         end)
++        nativeToggle(content,y+240,'Copy Steam Saves','copy steam saves')
+     elseif activeTab==4 then
+         content[#content+1]=label('Graphics options use OpenMW\'s existing settings window.',24,y,820,22)
+         addButton(content,'Open Graphics Settings',24,y+65,function() vr._frameOpenOptions() end)
+diff --git a/files/settings-default.cfg b/files/settings-default.cfg
+index cc1d5f2..beffe64 100644
+--- a/files/settings-default.cfg
++++ b/files/settings-default.cfg
+@@ -1326,6 +1326,9 @@ hands offset z = 0.5
+ # Enables/disables 3D crosshairs
+ show 3D crosshairs = true
+ 
++# Copy the original Morrowind's saves into the load menu when the game starts. The launcher's steam_saves.py reads this.
++copy steam saves = true
++
+ # Experimental
+ use xr layer for huds = false
+ 

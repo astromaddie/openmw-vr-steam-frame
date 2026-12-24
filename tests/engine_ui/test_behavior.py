@@ -21,7 +21,7 @@ local function section(name)
  end
  return sections[name]
 end
-native = {['world scale']=1,['height offset']=0,['seated']=0,['standing calibrated']=1,['haptics enabled']=1,['left handed mode']=0,['hand directed movement']=0,['show 3D crosshairs']=1}
+native = {['world scale']=1,['height offset']=0,['seated']=0,['standing calibrated']=1,['haptics enabled']=1,['left handed mode']=0,['hand directed movement']=0,['show 3D crosshairs']=1,['copy steam saves']=1}
 active, xy, z, options = true, 0, 0, 0
 liveButtons = {}
 triggers = {}
@@ -89,6 +89,13 @@ end
         self.assertEqual(self.lua.eval('xy'),1); self.assertEqual(self.lua.eval('z'),1)
         self.click('Recenter')
         self.assertEqual(self.lua.eval('xy'),2); self.assertEqual(self.lua.eval('z'),1)
+    def test_copy_steam_saves(self):
+        self.click('HUD & Menus'); self.click('On')
+        self.assertEqual(self.lua.eval("native['copy steam saves']"),0)
+        self.click('Off')
+        self.assertEqual(self.lua.eval("native['copy steam saves']"),1)
+        self.click('On'); self.click('Tab Defaults')
+        self.assertEqual(self.lua.eval("native['copy steam saves']"),1)
     def click_at(self, x, y):
         self.lua.execute("""
         for i=#liveButtons,1,-1 do

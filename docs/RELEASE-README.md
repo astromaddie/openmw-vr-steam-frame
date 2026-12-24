@@ -18,6 +18,10 @@ Use `--import-saves PATH` to copy saves from another OpenMW profile without
 replacing existing files. The original profile is preserved. Use `--no-steam`
 when configuring without adding a shortcut.
 
+Saves from the original Morrowind come into the load menu by themselves, marked
+"Steam:". See https://github.com/astromaddie/openmw-vr-steam-frame/blob/main/docs/SAVES.md
+for what carries over.
+
 The package includes engine binaries/resources, private non-driver libraries,
 source patches, notices and build metadata. See BUILDINFO.txt and LIBRARIES.json.
 Graphics drivers, glibc and SteamVR’s OpenXR runtime come from SteamOS. Missing
