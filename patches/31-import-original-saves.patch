@@ -15,6 +15,7 @@ Also:
 - The powers of the race and the birthsign are there, and the spells that the character started with.
 - People have the powers of their race and the spells that go with their skills. The engine works those out when it
   loads the save, which has a mark for that.
+- People that the save has no stats for keep the skills in their own record. They got whatever was in memory before.
 - The kill count can be read, so saves with one don't stop the importer.
 - Nothing uninitialised is written.
 - One thing that can't be converted doesn't stop the whole save, and no pictures are left in the current folder.
@@ -349,7 +350,7 @@ index 0000000..584837e
 +
 +#endif
 diff --git a/apps/essimporter/convertacdt.cpp b/apps/essimporter/convertacdt.cpp
-index defdab8..8abbbab 100644
+index defdab8..1a7ec08 100644
 --- a/apps/essimporter/convertacdt.cpp
 +++ b/apps/essimporter/convertacdt.cpp
 @@ -1,6 +1,12 @@
@@ -469,6 +470,16 @@ index defdab8..8abbbab 100644
      }
  
      void convertNpcData(const ActorData& actorData, ESM::NpcStats& npcStats)
+@@ -52,7 +155,8 @@ namespace ESSImport
+             npcStats.mSkills[i].mBase = static_cast<float>(actorData.mSkills[i][0]);
+         }
+ 
+-        npcStats.mTimeToStartDrowning = actorData.mACDT.mBreathMeter;
++        if (actorData.mHasACDT)
++            npcStats.mTimeToStartDrowning = actorData.mACDT.mBreathMeter;
+     }
+ 
+     void convertANIS(const ANIS& anis, ESM::AnimationState& state)
 diff --git a/apps/essimporter/convertacdt.hpp b/apps/essimporter/convertacdt.hpp
 index 0331c38..682cd22 100644
 --- a/apps/essimporter/convertacdt.hpp
@@ -566,7 +577,7 @@ index fa2e7e8..e144e19 100644
  }
  
 diff --git a/apps/essimporter/converter.cpp b/apps/essimporter/converter.cpp
-index b6ab2ae..1a22a8e 100644
+index b6ab2ae..1cfd231 100644
 --- a/apps/essimporter/converter.cpp
 +++ b/apps/essimporter/converter.cpp
 @@ -2,12 +2,14 @@
@@ -825,9 +836,10 @@ index b6ab2ae..1a22a8e 100644
                      objstate.mRef.mRefID = out.mRefID;
                      // TODO: need more micromanagement here so we don't overwrite values
                      // from the ESM with default values
+-                    if (cellref.mActorData.mHasACDT)
 +                    // The save doesn't say when. If it was long ago a body would vanish, and what's on it too.
 +                    objstate.mCreatureStats.mTimeOfDeath = now;
-                     if (cellref.mActorData.mHasACDT)
++                    if (cellref.mActorData.mHasACDT && cellref.mActorData.mHasSkills)
                          convertACDT(cellref.mActorData.mACDT, objstate.mCreatureStats);
                      else
                          objstate.mCreatureStats.mMissingACDT = true;
@@ -1574,8 +1586,20 @@ index f0c35b7..8296229 100644
  
  }
  
+diff --git a/apps/essimporter/importacdt.hpp b/apps/essimporter/importacdt.hpp
+index e961725..54b7b35 100644
+--- a/apps/essimporter/importacdt.hpp
++++ b/apps/essimporter/importacdt.hpp
+@@ -68,6 +68,7 @@ namespace ESSImport
+         bool mHasACSC;
+         ACSC mACSC;
+ 
++        bool mHasSkills;
+         int mSkills[27][2]; // skills, base and modified
+ 
+         // creature combat stats, base and modified
 diff --git a/apps/essimporter/importcellref.cpp b/apps/essimporter/importcellref.cpp
-index c49c876..e9eeae6 100644
+index c49c876..031bfff 100644
 --- a/apps/essimporter/importcellref.cpp
 +++ b/apps/essimporter/importcellref.cpp
 @@ -65,6 +65,13 @@ namespace ESSImport
@@ -1592,7 +1616,17 @@ index c49c876..e9eeae6 100644
          mActorData.mHasACDT = esm.getOptionalComposite("ACDT", mActorData.mACDT);
  
          mActorData.mHasACSC = esm.getOptionalComposite("ACSC", mActorData.mACSC);
-@@ -169,13 +176,6 @@ namespace ESSImport
+@@ -132,8 +139,7 @@ namespace ESSImport
+             esm.getT(timestamp);
+         }
+ 
+-        // FIXME: not all actors have this, add flag
+-        esm.getHNOT("CHRD", mActorData.mSkills); // npc only
++        mActorData.mHasSkills = esm.getHNOT("CHRD", mActorData.mSkills); // npc only
+ 
+         esm.getHNOT("CRED", mActorData.mCombatStats); // creature only
+ 
+@@ -169,13 +175,6 @@ namespace ESSImport
              esm.getHT(deleted);
              mDeleted = ((deleted >> 24) & 0x2) != 0; // the other 3 bytes seem to be uninitialized garbage
          }
@@ -1607,19 +1641,21 @@ index c49c876..e9eeae6 100644
  
  }
 diff --git a/apps/essimporter/importcellref.hpp b/apps/essimporter/importcellref.hpp
-index dfc4471..6a55fef 100644
+index dfc4471..e73c105 100644
 --- a/apps/essimporter/importcellref.hpp
 +++ b/apps/essimporter/importcellref.hpp
-@@ -27,6 +27,9 @@ namespace ESSImport
+@@ -25,7 +25,10 @@ namespace ESSImport
  
-         ActorData mActorData;
+         bool mDeleted;
  
+-        ActorData mActorData;
++        ActorData mActorData{};
++
 +        // where it is now, if that isn't the cell that it's listed in
 +        ESM::RefId mMovedTo;
-+
+ 
          void load(ESM::ESMReader& esm);
  
-         ~CellRef() = default;
 diff --git a/apps/essimporter/importer.cpp b/apps/essimporter/importer.cpp
 index 9bcc446..4c894c3 100644
 --- a/apps/essimporter/importer.cpp
@@ -2137,7 +2173,7 @@ index 0000000..8e370a3
 +
 +#endif
 diff --git a/apps/openmw/mwclass/npc.cpp b/apps/openmw/mwclass/npc.cpp
-index 6893b77..0374b5a 100644
+index 6893b77..deb5da9 100644
 --- a/apps/openmw/mwclass/npc.cpp
 +++ b/apps/openmw/mwclass/npc.cpp
 @@ -1312,7 +1312,7 @@ namespace MWClass
@@ -2149,9 +2185,22 @@ index 6893b77..0374b5a 100644
                  ensureCustomData(ptr);
              else
              {
-@@ -1329,7 +1329,9 @@ namespace MWClass
+@@ -1327,9 +1327,21 @@ namespace MWClass
+         NpcCustomData& customData = ptr.getRefData().getCustomData()->asNpcCustomData();
+ 
          customData.mInventoryStore.readState(npcState.mInventory);
-         customData.mNpcStats.readState(npcState.mNpcStats);
+-        customData.mNpcStats.readState(npcState.mNpcStats);
++        if (npcState.mCreatureStats.mMissingACDT)
++        {
++            // An imported save has no skills for this one either. Keep the ones that are there already.
++            ESM::NpcStats npcStats = npcState.mNpcStats;
++            for (size_t i = 0; i < npcStats.mSkills.size(); ++i)
++                customData.mNpcStats.getSkill(ESM::Skill::indexToRefId(static_cast<int>(i)))
++                    .writeState(npcStats.mSkills[i]);
++            customData.mNpcStats.readState(npcStats);
++        }
++        else
++            customData.mNpcStats.readState(npcState.mNpcStats);
          bool spellsInitialised = customData.mNpcStats.getSpells().setSpells(ptr.get<ESM::NPC>()->mBase->mId);
 -        if (spellsInitialised)
 +        // An imported save doesn't have the powers of the race and the spells that go with the skills. Those are there

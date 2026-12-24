@@ -313,6 +313,9 @@ x86-64 build of the same source.
 - For each save a script printed the state right after loading, saved, loaded that save, visited Seyda Neen,
   Nerano Manor and Nalcarya's shop, and went back. Position, time, stats, skills, spells, items, worn items,
   quests, journal, topics and factions match the original's records and stay the same through that.
+- Nine people near Pelagiad and Seyda Neen came out with skills in the hundreds of millions, because the save has
+  no stats for them and the converter wrote what was in memory. The ones I met on a visit there have the skills
+  of their own record now. Valgrind finds nothing uninitialised in two of the three conversions.
 - What's in every container and on every person that the script saw and the save knows about is the same as in
   the original: 28 of them for one save and 15 for another. Unlocked chests are unlocked.
 - A copy of a save with a follower and two worn rings in it: he comes to the player, and both rings are on.
