@@ -24,8 +24,11 @@ MAX_SIZE = 64 << 20
 MAX_OUTPUT = 256 << 20
 MAX_MEMORY = 4 << 30
 SAVE_SECONDS = 20    # for one save
-TOTAL_SECONDS = 30   # no new one is started after this, and the rest come in at the next start
+TOTAL_SECONDS = 30   # for all of them. What isn't done by then is stopped, and comes in at the next start
+SLOW_STARTS = 3      # a save that took too long at this many starts is only tried once a day from then on
+DAY = 24 * 60 * 60
 WORKERS = 4
+NO_TIME = 'there was no time left, and it comes in at the next start'
 
 
 class LeftAlone(Exception):
@@ -34,6 +37,10 @@ class LeftAlone(Exception):
 
 class NotNow(LeftAlone):
     """The same, but it may well work at the next start."""
+
+
+class TooSlow(NotNow):
+    """It had all the time that a save gets, and wasn't done. The Frame may have been busy."""
 
 
 def read_settings(config):
@@ -138,8 +145,11 @@ def missing_plugins(raw, content):
     return [name for name in masters(raw) if name.lower() not in content]
 
 
-def convert(raw, name, options, temporary):
+def convert(raw, name, options, temporary, deadline):
     """Runs the importer on a copy of the save. Returns the converted file."""
+    seconds = min(options.save_seconds, deadline - time.monotonic())
+    if seconds <= 0:
+        raise NotNow(NO_TIME)
     source = temporary / (name + '.ess')
     target = temporary / (name + '.omwsave')
     source.write_bytes(raw)
@@ -156,9 +166,11 @@ def convert(raw, name, options, temporary):
                '--label', LABEL, str(source), str(target)]
     try:
         result = subprocess.run(command, env=env, cwd=temporary, stdin=subprocess.DEVNULL, capture_output=True,
-                                timeout=options.save_seconds, preexec_fn=limit)
+                                timeout=seconds, preexec_fn=limit)
     except subprocess.TimeoutExpired:
-        raise LeftAlone('it took too long to convert') from None
+        if seconds < options.save_seconds:
+            raise NotNow(NO_TIME) from None
+        raise TooSlow('it took too long to convert, and is tried again later') from None
     if result.returncode or not target.is_file():
         reason = re.findall(r'^Error: (.*)', result.stderr.decode(errors='replace'), re.M)
         if result.returncode < 0:
@@ -233,6 +245,9 @@ class Importer:
 
     def is_done(self, now, path):
         entry = self.known.get(str(path))
+        if entry and self.slow_starts(entry, now) >= SLOW_STARTS and 0 <= time.time() - entry['slow']['last'] < DAY:
+            self.note(path, 'left alone for now, because it keeps taking too long to convert. It\'s tried once a day')
+            return True
         if not entry or entry.get('stamp') != now:
             return False
         if 'error' in entry:
@@ -241,7 +256,12 @@ class Importer:
             self.note(path, 'left alone, because ' + entry['error'])
         return True
 
-    def bring_in(self, now, path, temporary, number):
+    def slow_starts(self, entry, now):
+        """How many starts in a row this same save has taken too long, with this importer and these plugins."""
+        slow = entry.get('slow', {})
+        return slow['starts'] if slow.get('stamp') == now and slow.get('version') == self.version else 0
+
+    def bring_in(self, now, path, temporary, number, deadline):
         """Returns the save's new entry for the list."""
         if now[0] > MAX_SIZE:
             raise LeftAlone("it's too big")
@@ -254,13 +274,13 @@ class Importer:
         for entry in self.known.values():
             if entry.get('sum') == checksum and 'copy' in entry:
                 return {key: entry[key] for key in ('sum', 'copy', 'copy_sum')} | {'stamp': now}, None
-        converted = convert(raw, str(number), self.options, temporary)
+        converted = convert(raw, str(number), self.options, temporary, deadline)
         name = 'Steam_' + (re.sub(r'[^A-Za-z0-9]', '_', path.stem)[:48] or 'save')
         entry = {'stamp': now, 'sum': checksum}
         return entry, (converted, self.saves / character_folder(raw), name, old if old and 'copy' in old else None)
 
     def run(self, home):
-        started = time.monotonic()
+        deadline = time.monotonic() + self.options.total_seconds
         waiting = [item for item in self.find(home) if not self.is_done(*item)]
         if not waiting:
             return
@@ -271,10 +291,10 @@ class Importer:
 
         def work(item):
             number, (now, path) = item
-            if time.monotonic() - started > self.options.total_seconds:
-                return NotNow('there was no time left, and it comes in at the next start')
+            if time.monotonic() > deadline:
+                return NotNow(NO_TIME)
             try:
-                return self.bring_in(now, path, temporary, number)
+                return self.bring_in(now, path, temporary, number, deadline)
             except LeftAlone as reason:
                 return reason
             except Exception as error:  # whatever is wrong with one save, the others and the game go on
@@ -285,11 +305,16 @@ class Importer:
                 for (now, path), result in zip(waiting, pool.map(work, enumerate(waiting))):
                     if isinstance(result, LeftAlone):
                         self.note(path, 'left alone, because ' + str(result))
-                        if isinstance(result, NotNow):
-                            continue
                         # Keep what's known about an earlier version of it, so its copy can still be replaced.
-                        self.known[str(path)] = dict(self.known.get(str(path), {}), stamp=now, error=str(result),
-                                                     version=self.version)
+                        entry = dict(self.known.get(str(path), {}))
+                        if isinstance(result, TooSlow):
+                            entry['slow'] = {'stamp': now, 'version': self.version, 'last': time.time(),
+                                             'starts': self.slow_starts(entry, now) + 1}
+                        elif isinstance(result, NotNow):
+                            continue
+                        else:
+                            entry.update(stamp=now, error=str(result), version=self.version)
+                        self.known[str(path)] = entry
                     else:
                         entry, converted = result
                         # The same save can be in two folders, and then it comes in once.

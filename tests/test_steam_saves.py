@@ -16,6 +16,7 @@ import sys, time
 source, target = sys.argv[-2:]
 raw = open(source, 'rb').read()
 if b'HANG' in raw: time.sleep(60)
+if b'SLOW' in raw and __import__('os').path.exists(sys.argv[0] + '.busy'): time.sleep(60)
 if b'CRASH' in raw: import os; os.abort()
 if b'BAD!' in raw: open(target, 'wb').write(b'half'); print('Error: no such luck', file=sys.stderr); sys.exit(1)
 open(target, 'wb').write(b'converted ' + raw)
@@ -156,14 +157,16 @@ class SteamSavesTests(unittest.TestCase):
         self.original('hang.ess', save(extra=b'HANG'))
         self.original('good.ESS', whole)
         started = time.monotonic()
-        log = self.run_script('--save-seconds', '1')
-        self.assertLess(time.monotonic() - started, 10)
+        log = self.run_script('--save-seconds', '5')
+        self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(self.copies(), ['Steam_Nerevar/Steam_good.omwsave'])
         for name, reason in (('empty', "isn't a Morrowind save"), ('other', "isn't a Morrowind save"),
                              ('plugin', 'a plugin'), ('short', 'end is missing'), ('missing-record', 'end is missing'),
                              ('bad', 'no such luck'), ('crash', 'signal 6'), ('hang', 'too long')):
             self.assertRegex(log, r'(?m)^%s\.ess: left alone, because .*%s' % (name, reason))
-        # None of them is tried again.
+        # None of them is tried again, except the one that took too long.
+        (self.originals / 'hang.ess').unlink()
+        log = ''.join(line + '\n' for line in log.splitlines() if 'hang' not in line)
         (self.build / 'openmw-essimporter').chmod(0o644)
         self.assertEqual(sorted(self.run_script().splitlines()),
                          sorted(line for line in log.splitlines() if 'left alone' in line))
@@ -174,6 +177,54 @@ class SteamSavesTests(unittest.TestCase):
         self.assertEqual(self.copies(), [])
         self.run_script()
         self.assertEqual(len(self.copies()), 1)
+
+    def test_a_save_that_was_too_slow_once_comes_in_at_the_next_start(self):
+        busy = self.build / 'openmw-essimporter.busy'
+        busy.touch()
+        self.original('a.ess', save(extra=b'SLOW'))
+        self.original('b.ess', save(player='Fargoth'))
+        self.assertRegex(self.run_script('--save-seconds', '5'), 'a.ess: left alone, because it took too long')
+        self.assertEqual(self.copies(), ['Steam_Fargoth/Steam_b.omwsave'])
+        busy.unlink()
+        self.assertEqual(self.run_script(), 'a.ess: copied to Steam_Nerevar/Steam_a.omwsave\n')
+        self.assertEqual(self.run_script(), '')
+        self.assertEqual(len(self.copies()), 2)
+        entry = json.loads((self.user / 'saves/steam_saves.json').read_text())['saves'][str(self.originals / 'a.ess')]
+        self.assertNotIn('slow', entry)
+
+    def test_a_save_that_is_always_too_slow_does_not_hold_up_every_start(self):
+        path = self.original('a.ess', save(extra=b'HANG'))
+
+        importer = self.build / 'openmw-essimporter'
+        known = self.user / 'saves/steam_saves.json'
+        for _ in range(3):
+            self.assertIn('took too long', self.run_script('--save-seconds', '1'))
+        # It isn't even tried now, or this importer that can't run would show up.
+        importer.chmod(0o644)
+        for _ in range(2):
+            self.assertRegex(self.run_script(), r'^a\.ess: left alone for now, .*once a day\n$')
+        importer.chmod(0o755)
+        # A day later it gets one more go, and a save that has changed gets one right away.
+        listed = json.loads(known.read_text())
+        listed['saves'][str(path)]['slow']['last'] -= 25 * 60 * 60
+        known.write_text(json.dumps(listed))
+        self.assertIn('took too long', self.run_script('--save-seconds', '1'))
+        self.assertIn('once a day', self.run_script('--save-seconds', '1'))
+        self.original('a.ess', save(), 1_000_001_000)
+        self.assertIn('copied to', self.run_script())
+
+    def test_the_whole_start_has_a_limit_and_the_newest_go_first(self):
+        # Six that hang, for four at a time, and the newest one is fine.
+        for number in range(6):
+            self.original('hang%d.ess' % number, save(extra=b'HANG%d' % number), 1_000_000_000 + number)
+        self.original('new.ess', save(), 1_000_001_000)
+        began = time.monotonic()
+        log = self.run_script('--save-seconds', '8', '--total-seconds', '10')
+        self.assertLess(time.monotonic() - began, 15)  # two rounds of 8 seconds without the limit
+        self.assertEqual(self.copies(), ['Steam_Nerevar/Steam_new.omwsave'])
+        for number in range(6):
+            reason = 'took too long' if number > 1 else 'no time left'
+            self.assertRegex(log, r'hang%d\.ess: left alone, because .*%s' % (number, reason))
 
     def test_every_steam_library_is_looked_in_and_names_can_have_any_case(self):
         library = self.home / 'card/Steam Library'

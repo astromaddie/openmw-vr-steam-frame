@@ -63,8 +63,9 @@ These stay where they are, and `~/.config/openmw-frame/steam-saves.log` has a li
 
 The launcher runs `steam_saves.py` before the game. It looks in every Steam library for the original, and
 beside the `Data Files` in `openmw.cfg`. New and changed saves go through `openmw-essimporter`, each from a
-private copy, with a limit of 20 seconds for a save. After 30 seconds it starts no more, and the rest come
-in the next time. The newest go first.
+private copy. The newest go first. A save gets 20 seconds and all of them together get 30, so the menu
+never waits much longer than that. Whatever isn't done by then is tried again at the next start. A save
+that takes too long at three starts is only tried once a day from then on.
 
 A save becomes `saves/Steam_<character>/Steam_<file>.omwsave`, with its date and picture.
 `saves/steam_saves.json` lists what has come in:
